@@ -19,6 +19,8 @@ from library.playlist import sauvPlaylist, DEFAULT_OUTPUT  # noqa: E402
 from library.tags import modify_tags  # noqa: E402
 from library.api import album_complet  # noqa: E402
 
+from library.player import LecteurAudio
+
 
 def build_parser():
     """Définit les options de la ligne de commande."""
@@ -55,6 +57,11 @@ def build_parser():
         "--api", action="store_true",
         help="avec -f : affiche les infos complètes de l'album et les paroles (API web)"
     )
+
+    parser.add_argument(
+        "-p", dest="play", action="store_true",
+        help="avec -f : lance la lecture du fichier audio"
+)
 
     return parser
 
@@ -120,6 +127,50 @@ def parse_changes(pairs):
         changes[tag.strip().lower()] = value
     return changes
 
+#plyer
+def controler_lecture(chemin_fichier):
+    """Permet de contrôler la lecture d'un morceau depuis la console."""
+
+    lecteur = LecteurAudio()
+
+    try:
+        lecteur.jouer(chemin_fichier)
+
+        print("\nLecture démarrée.")
+        print("p : pause | r : reprendre | s : arrêter | q : quitter")
+
+        while True:
+            commande = input("\nVotre commande : ").strip().lower()
+
+            if commande == "p":
+                lecteur.mettre_en_pause()
+                print("Lecture mise en pause.")
+
+            elif commande == "r":
+                lecteur.reprendre_lecture()
+                print("Reprise de la lecture.")
+
+            elif commande == "s":
+                lecteur.arreter_lecture()
+                print("Lecture arrêtée.")
+                break
+
+            elif commande == "q":
+                print("Fermeture du lecteur.")
+                break
+
+            else:
+                print("Commande inconnue.")
+
+            if not lecteur.est_actif():
+                print("Le morceau est terminé.")
+                break
+
+    except (FileNotFoundError, ValueError, RuntimeError) as error:
+        print(f"Erreur de lecture : {error}")
+
+    finally:
+        lecteur.fermer()
 
 def main():
     parser = build_parser()
@@ -135,6 +186,10 @@ def main():
 
     if args.api and not args.file:
         print("Erreur : --api s'utilise avec -f (un fichier).")
+        sys.exit(1)
+
+    if args.play and not args.file:
+        print("Erreur : --play s'utilise avec -f (un fichier).")
         sys.exit(1)
 
     if args.file:
@@ -163,6 +218,8 @@ def main():
         if args.output:
             generer_playlist([metadata], args.output, Path(args.file).stem)
 
+        if args.play:
+            controler_lecture(args.file)
     elif args.directory:
         if not Path(args.directory).is_dir():
             print(f"Erreur : dossier introuvable : {args.directory}")

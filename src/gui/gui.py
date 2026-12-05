@@ -291,15 +291,23 @@ class DropPlaylistWidget(QListWidget):
         path = event.mimeData().text()
 
         if path:
+            # Vérifie si le morceau est déjà dans la playlist.
+            for index in range(self.count()):
+                item = self.item(index)
+                musique = item.data(Qt.ItemDataRole.UserRole)
+
+                if musique is not None and musique["path"] == path:
+                    event.ignore()
+                    return
+
             if self.count() == 1 and self.item(0).text() == "Drop tracks here":
                 self.clear()
 
             musique = read_metadata(path)
-
             item = QListWidgetItem(musique["title"])
             item.setData(Qt.ItemDataRole.UserRole, musique)
-
             self.addItem(item)
+
             event.acceptProposedAction()
 
 class TrackTable(QFrame):

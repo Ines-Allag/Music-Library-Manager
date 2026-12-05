@@ -188,6 +188,8 @@ def make_icon(kind, color=TEXT):
     elif kind == "pause":
         painter.drawRoundedRect(14, 10, 14, 44, 3, 3)
         painter.drawRoundedRect(36, 10, 14, 44, 3, 3)
+    elif kind == "stop":
+        painter.drawRoundedRect(14, 14, 36, 36, 3, 3)
     elif kind == "next":
         painter.drawPolygon(QPolygonF([QPointF(10, 10), QPointF(10, 54), QPointF(42, 32)]))
         painter.drawRoundedRect(46, 10, 8, 44, 3, 3)
@@ -566,6 +568,9 @@ class PlaylistPanel(QFrame):
 class PlayerBar(QFrame):
     """Barre de lecture style YouTube : progression au-dessus, contrôles dessous."""
 
+    play_toggled = pyqtSignal(bool)
+    seek_requested = pyqtSignal(int)
+
     def __init__(self):
         super().__init__()
         self.setObjectName("card")
@@ -576,25 +581,36 @@ class PlayerBar(QFrame):
         layout.setSpacing(4)
 
         # Ligne du haut : barre de progression sur toute la largeur
-        slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setValue(35)
-        layout.addWidget(slider)
+        self.progress_slider = QSlider(Qt.Orientation.Horizontal)
+        self.progress_slider.setRange(0, 100)
+        self.progress_slider.setValue(0)
+        self.progress_slider.setTracking(False)
+
+        self.progress_slider.sliderReleased.connect(
+            lambda: self.seek_requested.emit(self.progress_slider.value())
+        )
+
+        layout.addWidget(self.progress_slider)
 
         # Ligne du bas : temps à gauche, contrôles au centre, vide à droite.
         # Les deux côtés ont le même poids (stretch=1), donc le centre reste centré.
         controls = QHBoxLayout()
         controls.setSpacing(0)
 
-        time = QLabel("1:20 / 3:45")
-        time.setObjectName("muted")
-        controls.addWidget(time, stretch=1)
+        self.time_label = QLabel("0:00 / 0:00")
+        self.time_label.setObjectName("muted")
+        controls.addWidget(self.time_label, stretch=1)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        buttons.addWidget(icon_button("prev"))
+        self.prev_button = icon_button("prev")
+        buttons.addWidget(self.prev_button)
 
         # Bouton lecture/pause : cochable, l'icône change selon l'état
-        play = QPushButton()
+        self.play_button = QPushButton()
+        play = self.play_button
+        play.setIconSize(QSize(18, 18))
+        play.toggled.connect(self.play_toggled.emit)
         play.setObjectName("play")
         play.setCheckable(True)
         icon = QIcon()
@@ -604,11 +620,19 @@ class PlayerBar(QFrame):
         play.setIconSize(QSize(18, 18))
         buttons.addWidget(play)
 
-        buttons.addWidget(icon_button("next"))
+        self.stop_button = icon_button("stop")
+        buttons.addWidget(self.stop_button)
+
+        self.next_button = icon_button("next")
+        buttons.addWidget(self.next_button)
         controls.addLayout(buttons)
 
         controls.addStretch(1)
         layout.addLayout(controls)
+
+    def set_track_duration(self, duration):
+        """Affiche la durée totale du morceau."""
+        self.time_label.setText(f"0:00 / {format_duration(duration)}")
 
 class TagEditDialog(QDialog):
     """Petite fenêtre avec un champ par tag. values() renvoie le texte des champs."""

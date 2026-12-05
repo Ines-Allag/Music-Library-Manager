@@ -11,15 +11,20 @@ Voir seulement le design :        python3 src/gui/gui.py --design
 """
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PyQt6.QtCore import QPointF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QSize, Qt, pyqtSignal,QMimeData
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap, QPolygonF
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMessageBox,
-    QPushButton, QSlider, QTableWidget, QTableWidgetItem, QTextEdit,
-    QVBoxLayout, QWidget,
+    QPushButton, QSlider, QTableWidget, QTableWidgetItem, QTextEdit,QListWidgetItem,
+    QVBoxLayout, QWidget,QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
 )
+
+from library.metadata import read_metadata
+
+
 
 
 # ======================================================================
@@ -38,7 +43,13 @@ STYLE = f"""
 QMainWindow, #root {{ background: {BG}; }}
 QMessageBox, QDialog {{ background: {CARD}; }}
 QWidget {{ color: {TEXT}; font-family: 'Poppins', 'Segoe UI', sans-serif; font-size: 13px; }}
-
+QLineEdit {{
+    background-color: #1A161B;
+    color: #FFFFFF;
+    border: 1px solid #8E8890;
+    border-radius: 6px;
+    padding: 6px;
+}}
 /* Cartes arrondies */
 #card, #sidebar {{
     background: {CARD};
@@ -243,6 +254,51 @@ class DurationItem(QTableWidgetItem):
     def __lt__(self, other):
         return self.data(Qt.ItemDataRole.UserRole) < other.data(Qt.ItemDataRole.UserRole)
 
+class DraggableTableWidget(QTableWidget):
+    """Tableau permettant de glisser des morceaux."""
+
+    def mimeData(self, items):
+        """Prépare les données du morceau sélectionné pour le glisser-déposer."""
+        rows = self.selectionModel().selectedRows()
+        mime = QMimeData()
+
+        if rows:
+            row = rows[0].row()
+            item = self.item(row, 0)
+            musique = item.data(Qt.ItemDataRole.UserRole)
+
+            mime.setText(musique["path"])
+
+        return mime
+
+
+class DropPlaylistWidget(QListWidget):
+    """Liste permettant de recevoir des morceaux par glisser-déposer."""
+    def dragEnterEvent(self, event):
+        """Autorise le glissement d'un morceau vers la playlist."""
+        if event.mimeData().hasText():
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
+        """Autorise le déplacement du morceau au-dessus de la playlist."""
+        if event.mimeData().hasText():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        """Récupère le morceau déposé et l'ajoute à la playlist."""
+        path = event.mimeData().text()
+
+        if path:
+            if self.count() == 1 and self.item(0).text() == "Drop tracks here":
+                self.clear()
+
+            musique = read_metadata(path)
+
+            item = QListWidgetItem(musique["title"])
+            item.setData(Qt.ItemDataRole.UserRole, musique)
+
+            self.addItem(item)
+            event.acceptProposedAction()
 
 class TrackTable(QFrame):
     """Carte contenant le tableau. Une ligne = un morceau.
@@ -267,7 +323,8 @@ class TrackTable(QFrame):
         self.title.setObjectName("cardTitle")
         layout.addWidget(self.title)
 
-        self.table = QTableWidget(0, len(self.HEADERS))
+        self.table = DraggableTableWidget(0, len(self.HEADERS))
+        self.table.setDragEnabled(True)
         self.table.setHorizontalHeaderLabels(self.HEADERS)
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
@@ -319,7 +376,17 @@ class TrackTable(QFrame):
             item = self.table.item(rows[0].row(), 0)
             self.track_selected.emit(item.data(Qt.ItemDataRole.UserRole))
 
+    def update_selected(self, musique):
+        rows = self.table.selectionModel().selectedRows()
 
+        if not rows:
+            return
+
+        row = rows[0].row()
+
+        self.table.item(row, 0).setText(musique["title"])
+        self.table.item(row, 1).setText(musique["artist"])
+        self.table.item(row, 2).setText(musique["album"])
 # ======================================================================
 # PANNEAU DE DETAILS (pochette, infos d'album, paroles)
 # ======================================================================
@@ -462,15 +529,34 @@ class PlaylistPanel(QFrame):
         title.setObjectName("cardTitle")
         header.addWidget(title)
         header.addStretch()
-        header.addWidget(QPushButton("Open playlist"))
-        save = QPushButton("Save playlist")
-        save.setObjectName("primary")
-        header.addWidget(save)
+        self.open_button = QPushButton("Open playlist")
+        header.addWidget(self.open_button)
+
+        self.save_button = QPushButton("Save playlist")
+        self.save_button.setObjectName("primary")
+        header.addWidget(self.save_button)
         layout.addLayout(header)
 
-        tracks = QListWidget()
-        tracks.addItem("Drop tracks here")
-        layout.addWidget(tracks)
+        self.tracks = DropPlaylistWidget()
+        self.tracks.setAcceptDrops(True)
+        self.tracks.setDragDropMode(
+            QAbstractItemView.DragDropMode.DropOnly
+        )
+        self.tracks.addItem("Drop tracks here")
+        layout.addWidget(self.tracks)
+
+    def get_tracks(self):
+        """Retourne la liste des morceaux présents dans la playlist."""
+        musiques = []
+
+        for index in range(self.tracks.count()):
+            item = self.tracks.item(index)
+            musique = item.data(Qt.ItemDataRole.UserRole)
+
+            if musique is not None:
+                musiques.append(musique)
+
+        return musiques
 
 
 # ======================================================================
@@ -524,6 +610,29 @@ class PlayerBar(QFrame):
         controls.addStretch(1)
         layout.addLayout(controls)
 
+class TagEditDialog(QDialog):
+    """Petite fenêtre avec un champ par tag. values() renvoie le texte des champs."""
+
+    LABELS = {"title": "Title", "artist": "Artist", "album": "Album",
+              "date": "Date", "genre": "Genre", "tracknumber": "Track number"}
+
+    def __init__(self, parent, values):
+        super().__init__(parent)
+        self.setWindowTitle("Edit tags")
+        self.fields = {}
+        form = QFormLayout(self)
+        for tag, label in self.LABELS.items():
+            field = QLineEdit(values.get(tag, ""))
+            self.fields[tag] = field
+            form.addRow(label, field)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def values(self):
+        return {tag: field.text().strip() for tag, field in self.fields.items()}
 
 # ======================================================================
 # FENETRE PRINCIPALE
@@ -575,6 +684,28 @@ class MainWindow(QMainWindow):
     def ask_folder(self):
         """Ouvre la fenêtre de choix de dossier. Retourne le chemin, ou "" si annulé."""
         return QFileDialog.getExistingDirectory(self, "Choose a music folder")
+
+    def ask_save_playlist(self):
+        """Demande à l'utilisateur où enregistrer la playlist."""
+        chemin, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save playlist",
+            "Playlist.xspf",
+            "XSPF playlist (*.xspf)"
+        )
+
+        return chemin
+
+    def show_message(self, titre, message):
+        """Affiche un message d'information."""
+        QMessageBox.information(self, titre, message)
+
+    def ask_tags(self, values):
+        """Ouvre la fenêtre d'édition. Retourne le dictionnaire saisi, ou None si annulé."""
+        dialog = TagEditDialog(self, values)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return dialog.values()
+        return None
 
 
 def create_window(with_logic=True):

@@ -12,7 +12,10 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from library.api import album_complet, telecharger_image
 from library.cover import chemin_cover, enregistrer_cover, extraire_cover
+from library.metadata import read_metadata
 from library.scanner import Scanner
+from library.tags import EDITABLE_TAGS, modify_tags
+from library.playlist import sauvPlaylist
 
 TEMP_COVER = Path(tempfile.gettempdir()) / "music_library_cover_download.jpg"
 
@@ -61,6 +64,7 @@ class Controller:
         self.table = window.table
         self.details = window.details
 
+
         self.track = None        # morceau sélectionné (dictionnaire de Scanner)
         self.has_cover = False   # une pochette est-elle affichée ?
         self.worker = None       # tâche réseau en cours (garder la référence)
@@ -71,6 +75,8 @@ class Controller:
         window.table.track_selected.connect(self.on_track_selected)
         window.table.selection_cleared.connect(self.on_selection_cleared)
         window.details.album_info_requested.connect(self.fetch_album_info)
+        window.details.edit_tags_requested.connect(self.edit_tags)
+        window.playlist.save_button.clicked.connect(self.save_playlist)
 
     # ---------- Exploration d'un dossier ----------
 
@@ -112,6 +118,80 @@ class Controller:
         self.details.show_placeholder()
         self.details.set_text("")
         self.details.set_album_button_enabled(False)
+
+    def edit_tags(self):
+        """Appelée quand l'utilisateur clique sur "Edit tags"."""
+        if self.track is None:
+            return
+        actuels = {}
+        for tag in EDITABLE_TAGS:
+            valeur = self.track[tag]
+            if valeur == "Inconnu":
+                valeur = ""
+            actuels[tag] = valeur
+        nouveaux = self.window.ask_tags(actuels)
+        print("Valeurs saisies :", nouveaux)
+        if nouveaux is None:
+            return
+        changes = {}
+        for tag in EDITABLE_TAGS:
+            valeur = nouveaux[tag]
+            if valeur != "" and valeur != actuels[tag]:
+                changes[tag] = valeur
+        if len(changes) == 0:
+            return
+
+        try:
+            modify_tags(self.track["path"], changes)
+            self.track = read_metadata(self.track["path"])
+        except (FileNotFoundError, ValueError, OSError) as error:
+            self.details.show_error(str(error))
+            return
+        self.table.update_selected(self.track)
+        self.details.show_track_info(
+            self.track["title"],
+            f"{self.track['artist']} - {self.track['album']}"
+        )
+
+    def save_playlist(self):
+        """Récupère les morceaux et sauvegarde la playlist au format XSPF."""
+
+        # Récupérer les morceaux présents dans la playlist
+        musiques = self.window.playlist.get_tracks()
+
+        # Vérifier que la playlist n'est pas vide
+        if len(musiques) == 0:
+            self.window.show_message(
+                "Playlist vide",
+                "Ajoutez des morceaux avant de sauvegarder."
+            )
+            return
+
+        # Demander où enregistrer le fichier
+        chemin = self.window.ask_save_playlist()
+
+        if not chemin:
+            return
+
+        # Ajouter l'extension si elle est absente
+        if not chemin.lower().endswith(".xspf"):
+            chemin = chemin + ".xspf"
+
+        # Utiliser le nom du fichier comme titre de la playlist
+        titre = Path(chemin).stem
+
+        try:
+            # Appeler la fonction de playlist.py
+            sauvPlaylist(musiques, chemin=chemin, titre=titre)
+            self.window.playlist.tracks.clear()
+
+            self.window.show_message(
+                "Success",
+                "Playlist saved successfully!"
+            )
+
+        except Exception as erreur:
+            self.details.show_error(str(erreur))
 
     @staticmethod
     def _album_key(track):

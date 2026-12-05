@@ -203,9 +203,31 @@ class Controller:
             self.window.player.play_button.setChecked(False)
             self.details.show_error(str(erreur))
 
+    
     def update_progress(self):
-        """Met à jour la barre et le temps de lecture."""
+        """Met à jour la barre et détecte la fin du morceau."""
+
         if self.audio.etat_lecture == "lecture" and self.track is not None:
+
+            if self.playlist_active:
+
+                ancien_index = self.playlist_player.index_actuel
+
+                self.playlist_player.verifier_fin()
+
+                if self.playlist_player.index_actuel != ancien_index:
+                    self.afficher_morceau_playlist()
+                    return
+
+                if self.playlist_player.terminee:
+                    self.timer.stop()
+
+                    self.window.player.play_button.blockSignals(True)
+                    self.window.player.play_button.setChecked(False)
+                    self.window.player.play_button.blockSignals(False)
+
+                    return
+
             position = pygame.mixer.music.get_pos()
 
             if position >= 0:
@@ -218,7 +240,6 @@ class Controller:
 
                     progression = int(secondes / duree * 100)
 
-                    # Ne modifie pas le curseur pendant que l'utilisateur le déplace.
                     if not self.window.player.progress_slider.isSliderDown():
                         self.window.player.progress_slider.setValue(progression)
 

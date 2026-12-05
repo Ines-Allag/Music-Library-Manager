@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMessageBox,
     QPushButton, QSlider, QTableWidget, QTableWidgetItem, QTextEdit,QListWidgetItem,
-    QVBoxLayout, QWidget,QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
+    QVBoxLayout, QWidget,QDialog, QDialogButtonBox, QFormLayout, QLineEdit,QMenu
 )
 
 from library.metadata import read_metadata
@@ -150,6 +150,16 @@ QListWidget, QTextEdit {{
     border: none;
     selection-background-color: #2A2029;
 }}
+
+/* Menu clic droit */
+QMenu {{
+    background: {CARD};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+    padding: 4px;
+}}
+QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
+QMenu::item:selected {{ background: #2A2029; color: {ACCENT_LIGHT}; }}
 
 /* Barre de progression */
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
@@ -320,6 +330,44 @@ class DropPlaylistWidget(QListWidget):
 
             event.acceptProposedAction()
             self.tracks_changed.emit()
+
+
+    def remove_selected(self):
+        """Retire de la playlist le morceau sélectionné (il pourra être rajouté ensuite)."""
+        items = [item for item in self.selectedItems()
+                 if item.data(Qt.ItemDataRole.UserRole) is not None]
+        if not items:
+            return
+
+        # Signaux bloqués : sinon le morceau voisin serait sélectionné et affiché tout seul
+        self.blockSignals(True)
+        for item in items:
+            self.takeItem(self.row(item))
+        if self.count() == 0:
+            self.addItem("Drop tracks here")
+        self.blockSignals(False)
+
+        self.tracks_changed.emit()  # le controller met le lecteur à jour
+
+    def keyPressEvent(self, event):
+        """La touche Suppr retire le morceau sélectionné."""
+        if event.key() == Qt.Key.Key_Delete:
+            self.remove_selected()
+        else:
+            super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event):
+        """Clic droit sur un morceau : propose de le retirer de la playlist."""
+        item = self.itemAt(event.pos())
+        if item is None or item.data(Qt.ItemDataRole.UserRole) is None:
+            return  # clic dans le vide ou sur le texte d'aide
+
+        item.setSelected(True)
+
+        menu = QMenu(self)
+        retirer = menu.addAction("Remove from playlist")
+        if menu.exec(event.globalPos()) == retirer:
+            self.remove_selected()
 
 class TrackTable(QFrame):
     """Carte contenant le tableau. Une ligne = un morceau.

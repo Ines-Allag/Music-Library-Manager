@@ -106,6 +106,14 @@ QPushButton#nav:checked {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #8C6A88, stop:1 #1A1418);
 }}
 
+/* Modes de la playlist : le mode choisi est en mauve */
+QPushButton#mode:checked {{
+    background: {ACCENT};
+    border-color: {ACCENT};
+    color: #1A1418;
+    font-weight: 600;
+}}
+
 /* Boutons-icônes du lecteur (précédent, suivant) */
 QPushButton#iconBtn {{
     border: none;
@@ -276,6 +284,8 @@ class DraggableTableWidget(QTableWidget):
 
 class DropPlaylistWidget(QListWidget):
     """Liste permettant de recevoir des morceaux par glisser-déposer."""
+    tracks_changed = pyqtSignal()  # émis quand un morceau est ajouté par drop
+
     def dragEnterEvent(self, event):
         """Autorise le glissement d'un morceau vers la playlist."""
         if event.mimeData().hasText():
@@ -309,6 +319,7 @@ class DropPlaylistWidget(QListWidget):
             self.addItem(item)
 
             event.acceptProposedAction()
+            self.tracks_changed.emit()
 
 class TrackTable(QFrame):
     """Carte contenant le tableau. Une ligne = un morceau.
@@ -539,6 +550,23 @@ class PlaylistPanel(QFrame):
         title.setObjectName("cardTitle")
         header.addWidget(title)
         header.addStretch()
+
+        # deux modes : playlist par défaut (tout un dossier) ou personnalisée (drag & drop)
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.mode_default = QPushButton("Default")
+        self.mode_custom = QPushButton("Custom")
+        for bouton in (self.mode_default, self.mode_custom):
+            bouton.setCheckable(True)
+            bouton.setObjectName("mode")
+            self.mode_group.addButton(bouton)
+            header.addWidget(bouton)
+        self.mode_default.setChecked(True)
+
+        self.clear_button = QPushButton("Clear")
+        header.addWidget(self.clear_button)
+
+
         self.open_button = QPushButton("Open playlist")
         header.addWidget(self.open_button)
 
@@ -729,12 +757,12 @@ class MainWindow(QMainWindow):
         """Ouvre la fenêtre de choix de dossier. Retourne le chemin, ou "" si annulé."""
         return QFileDialog.getExistingDirectory(self, "Choose a music folder")
 
-    def ask_save_playlist(self):
-        """Demande à l'utilisateur où enregistrer la playlist."""
+    def ask_save_playlist(self, nom="Playlist.xspf"):
+        """Demande à l'utilisateur où enregistrer la playlist (nom proposé : nom)."""
         chemin, _ = QFileDialog.getSaveFileName(
             self,
             "Save playlist",
-            "Playlist.xspf",
+            nom,
             "XSPF playlist (*.xspf)"
         )
 

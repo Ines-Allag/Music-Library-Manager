@@ -75,6 +75,10 @@ class Controller:
         self.playlist_player = LecteurPlaylist()
         self.playlist_player.audio = self.audio
         self.playlist_active = False
+        self.playlist_mode = "default"   # "default" : tout le dossier ; "custom" : drag & drop
+        self.library_tracks = []         # morceaux du dossier ouvert
+        self.custom_tracks = []          # playlist personnalisée gardée de côté
+
         self.position_depart = 0
 
         self.timer = QTimer()
@@ -94,6 +98,10 @@ class Controller:
         window.playlist.save_button.clicked.connect(self.save_playlist)
         window.playlist.open_button.clicked.connect(self.open_playlist)
         window.playlist.tracks.currentRowChanged.connect(self.on_playlist_track_selected)
+        window.playlist.tracks.tracks_changed.connect(self.sync_playlist_player)
+        window.playlist.mode_default.clicked.connect(lambda: self.set_playlist_mode("default"))
+        window.playlist.mode_custom.clicked.connect(lambda: self.set_playlist_mode("custom"))
+        window.playlist.clear_button.clicked.connect(self.clear_playlist)
         window.player.play_toggled.connect(self.toggle_playback)
         window.player.stop_button.clicked.connect(self.stop_playback)
         window.player.seek_requested.connect(self.seek_playback)
@@ -237,11 +245,46 @@ class Controller:
 
     #creation d un playlist par default
     def on_library_loaded(self, musiques):
-        """Charge les morceaux dans la bibliothèque et la playlist par défaut."""
+        """Remplit le tableau ; en mode "default", la playlist reçoit tout le dossier."""
 
+        self.library_tracks = musiques
         self.table.set_tracks(musiques)
+        if self.playlist_mode == "default":
+            self.load_playlist(musiques)
+
+    def load_playlist(self, musiques):
+        """Remplace le contenu de la playlist (affichage et lecteur)."""
         self.window.playlist.set_tracks(musiques)
         self.playlist_player.charger(musiques)
+        self.playlist_active = bool(musiques)
+
+    def set_playlist_mode(self, mode):
+        """Change de mode en gardant la playlist personnalisée de côté."""
+        if mode == self.playlist_mode:
+            return
+        if self.playlist_mode == "custom":
+            self.custom_tracks = self.window.playlist.get_tracks()
+        self.playlist_mode = mode
+        if mode == "default":
+            self.load_playlist(self.library_tracks)
+        else:
+            self.load_playlist(self.custom_tracks)
+
+    def clear_playlist(self):
+        """Vide la playlist."""
+        self.load_playlist([])
+
+    def sync_playlist_player(self):
+        """Met le lecteur à jour après un ajout par glisser-déposer, sans couper la lecture."""
+        musiques = self.window.playlist.get_tracks()
+        courant = None
+        if self.playlist_player.musiques:
+            courant = self.playlist_player.musiques[self.playlist_player.index_actuel]["path"]
+        self.playlist_player.musiques = musiques
+        self.playlist_player.index_actuel = 0
+        for index, musique in enumerate(musiques):
+            if musique["path"] == courant:
+                self.playlist_player.index_actuel = index
         self.playlist_active = bool(musiques)
 
     def on_track_selected(self, track):
@@ -369,7 +412,8 @@ class Controller:
             return
 
         # Demander où enregistrer le fichier
-        chemin = self.window.ask_save_playlist()
+        nom = "default_playlist.xspf" if self.playlist_mode == "default" else "Playlist.xspf"
+        chemin = self.window.ask_save_playlist(nom)
 
         if not chemin:
             return
@@ -384,7 +428,7 @@ class Controller:
         try:
             # Appeler la fonction de playlist.py
             sauvPlaylist(musiques, chemin=chemin, titre=titre)
-            self.window.playlist.tracks.clear()
+
 
             self.window.show_message(
                 "Success",
@@ -412,8 +456,9 @@ class Controller:
                 metadata = read_metadata(musique["path"])
                 musiques.append(metadata)
 
-            self.window.playlist.set_tracks(musiques)
-            self.playlist_player.charger(musiques)
+            self.playlist_mode = "custom"
+            self.window.playlist.mode_custom.setChecked(True)
+            self.load_playlist(musiques)
             self.playlist_active = True
             self.playlist_player.index_actuel = 0
 

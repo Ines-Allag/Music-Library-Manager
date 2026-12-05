@@ -8,14 +8,18 @@ import tempfile
 import threading
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, pyqtSignal
+import pygame
+from PyQt6.QtCore import QObject, pyqtSignal,QTimer
 
+from cli.cli import format_duration
 from library.api import album_complet, telecharger_image
 from library.cover import chemin_cover, enregistrer_cover, extraire_cover
 from library.metadata import read_metadata
 from library.scanner import Scanner
 from library.tags import EDITABLE_TAGS, modify_tags
 from library.playlist import sauvPlaylist
+from library.player import LecteurAudio
+
 
 TEMP_COVER = Path(tempfile.gettempdir()) / "music_library_cover_download.jpg"
 
@@ -66,6 +70,13 @@ class Controller:
 
 
         self.track = None        # morceau sélectionné (dictionnaire de Scanner)
+        self.audio = LecteurAudio()
+        self.position_depart = 0
+
+        self.timer = QTimer()
+        self.timer.setInterval(500)
+        self.timer.timeout.connect(self.update_progress)
+
         self.has_cover = False   # une pochette est-elle affichée ?
         self.worker = None       # tâche réseau en cours (garder la référence)
         self.scan_worker = None  # exploration en cours
@@ -77,8 +88,76 @@ class Controller:
         window.details.album_info_requested.connect(self.fetch_album_info)
         window.details.edit_tags_requested.connect(self.edit_tags)
         window.playlist.save_button.clicked.connect(self.save_playlist)
+        window.player.play_toggled.connect(self.toggle_playback)
+        window.player.stop_button.clicked.connect(self.stop_playback)
+        window.player.seek_requested.connect(self.seek_playback)
+        window.player.prev_button.clicked.connect(self.previous_track)
+        window.player.next_button.clicked.connect(self.next_track)
 
     # ---------- Exploration d'un dossier ----------
+
+    def previous_track(self):
+        """Lance le morceau précédent."""
+        self.change_track(-1)
+
+    def next_track(self):
+        """Lance le morceau suivant."""
+        self.change_track(1)
+
+    def change_track(self, direction):
+        """Sélectionne et lance le morceau précédent ou suivant."""
+        rows = self.table.table.selectionModel().selectedRows()
+
+        if not rows:
+            return
+
+        ligne = rows[0].row()
+        nouvelle_ligne = ligne + direction
+
+        if nouvelle_ligne < 0 or nouvelle_ligne >= self.table.table.rowCount():
+            return
+
+        # Sélectionne le nouveau morceau.
+        self.table.table.selectRow(nouvelle_ligne)
+
+        # Lance le nouveau morceau.
+        try:
+            self.audio.jouer(self.track["path"])
+            self.position_depart = 0
+            self.window.player.progress_slider.setValue(0)
+
+            self.window.player.play_button.blockSignals(True)
+            self.window.player.play_button.setChecked(True)
+            self.window.player.play_button.blockSignals(False)
+
+            self.timer.start()
+
+        except Exception as erreur:
+            self.window.player.play_button.setChecked(False)
+            self.details.show_error(str(erreur))
+
+    def update_progress(self):
+        """Met à jour la barre et le temps de lecture."""
+        if self.audio.etat_lecture == "lecture" and self.track is not None:
+            position = pygame.mixer.music.get_pos()
+
+            if position >= 0:
+                secondes = self.position_depart + position / 1000
+                duree = self.track["duration"]
+
+                if duree > 0:
+                    if secondes > duree:
+                        secondes = duree
+
+                    progression = int(secondes / duree * 100)
+
+                    # Ne modifie pas le curseur pendant que l'utilisateur le déplace.
+                    if not self.window.player.progress_slider.isSliderDown():
+                        self.window.player.progress_slider.setValue(progression)
+
+                    self.window.player.time_label.setText(
+                        f"{format_duration(secondes)} / {format_duration(duree)}"
+                    )
 
     def choose_folder(self):
         """Demande un dossier à l'utilisateur puis lance l'exploration."""
@@ -100,6 +179,7 @@ class Controller:
     def on_track_selected(self, track):
         """Affiche le morceau sélectionné et sa pochette locale."""
         self.track = track
+        self.window.player.set_track_duration(track["duration"])
         self.details.show_track_info(track["title"], f"{track['artist']} - {track['album']}")
         self.details.set_album_button_enabled(True)
         self._load_local_cover()
@@ -192,6 +272,81 @@ class Controller:
 
         except Exception as erreur:
             self.details.show_error(str(erreur))
+
+    def stop_playback(self):
+        """Arrête complètement la lecture du morceau."""
+        self.timer.stop()
+        self.audio.arreter_lecture()
+        self.window.player.play_button.setChecked(False)
+        self.window.player.progress_slider.setValue(0)
+
+        if self.track is not None:
+            duree = self.track["duration"]
+            self.window.player.time_label.setText(
+                f"0:00 / {format_duration(duree)}"
+            )
+        self.position_depart = 0
+
+    def toggle_playback(self, checked):
+        """Lance ou met en pause le morceau sélectionné."""
+        if self.track is None:
+            self.window.player.play_button.setChecked(False)
+            self.details.show_error("Sélectionnez un morceau avant de lancer la lecture.")
+            return
+
+        try:
+            if checked:
+                if (self.audio.etat_lecture == "pause"
+                        and self.audio.chemin_fichier == self.track["path"]):
+                    self.audio.reprendre_lecture()
+                else:
+                    self.audio.jouer(self.track["path"])
+                    self.window.player.progress_slider.setValue(0)
+                    self.position_depart = 0
+                self.timer.start()
+
+            else:
+                self.audio.mettre_en_pause()
+                self.timer.stop()
+
+        except Exception as erreur:
+            self.timer.stop()
+            self.window.player.play_button.setChecked(False)
+            self.details.show_error(str(erreur))
+
+    def seek_playback(self, progression):
+        """Change la position de lecture selon le curseur."""
+        if self.track is None:
+            return
+
+        if self.audio.etat_lecture not in ("lecture", "pause"):
+            return
+
+        duree = self.track["duration"]
+
+        if duree <= 0:
+            return
+
+        nouvelle_position = progression / 100 * duree
+
+        try:
+            pygame.mixer.music.play(start=nouvelle_position)
+
+            # Mémorise le nouvel emplacement de départ.
+            self.position_depart = nouvelle_position
+
+            if self.audio.etat_lecture == "pause":
+                pygame.mixer.music.pause()
+
+            self.window.player.progress_slider.setValue(progression)
+            self.window.player.time_label.setText(
+                f"{format_duration(nouvelle_position)} / {format_duration(duree)}"
+            )
+
+        except pygame.error as erreur:
+            self.details.show_error(
+                f"Impossible de changer la position : {erreur}"
+            )
 
     @staticmethod
     def _album_key(track):

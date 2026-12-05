@@ -561,6 +561,18 @@ class PlaylistPanel(QFrame):
         return musiques
 
 
+    def set_tracks(self, musiques):
+        """Affiche les morceaux reçus dans la liste de lecture."""
+
+        self.tracks.clear()
+
+        for musique in musiques:
+            item = QListWidgetItem(musique["title"])
+            item.setData(Qt.ItemDataRole.UserRole, musique)
+            self.tracks.addItem(item)
+
+        if not musiques:
+            self.tracks.addItem("Drop tracks here")
 # ======================================================================
 # BARRE DE LECTURE
 # ======================================================================
@@ -719,6 +731,21 @@ class MainWindow(QMainWindow):
         )
 
         return chemin
+
+
+    def ask_open_playlist(self):
+        """Demande à l'utilisateur de choisir une playlist XSPF."""
+
+        chemin, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open playlist",
+            "",
+            "XSPF playlist (*.xspf)"
+        )
+
+        return chemin
+
+
 
     def show_message(self, titre, message):
         """Affiche un message d'information."""

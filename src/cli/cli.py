@@ -15,11 +15,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from library.metadata import read_metadata  # noqa: E402
 from library.scanner import Scanner  # noqa: E402
-from library.playlist import sauvPlaylist, DEFAULT_OUTPUT  # noqa: E402
+from library.playlist import sauvPlaylist, lirePlaylist, DEFAULT_OUTPUT  # noqa: E402
 from library.tags import modify_tags  # noqa: E402
 from library.api import album_complet  # noqa: E402
-
+import time
+import msvcrt
 from library.player import LecteurAudio
+#lecteur playlist
+from library.playlist_player import LecteurPlaylist
 
 
 def build_parser():
@@ -61,7 +64,12 @@ def build_parser():
     parser.add_argument(
         "-p", dest="play", action="store_true",
         help="avec -f : lance la lecture du fichier audio"
-)
+    )
+
+    source.add_argument(
+    "--playlist",
+    help="fichier XSPF à lire"
+    )   
 
     return parser
 
@@ -172,14 +180,87 @@ def controler_lecture(chemin_fichier):
     finally:
         lecteur.fermer()
 
+
+def controler_playlist(chemin):
+    """Permet de contrôler la lecture d'une playlist depuis la console."""
+
+    lecteur = LecteurPlaylist()
+
+    try:
+        musiques = lirePlaylist(chemin)
+        lecteur.charger(musiques)
+
+        print(f"\nPlaylist chargée : {len(musiques)} morceau(x)")
+
+        for i, musique in enumerate(musiques):
+            print(f"{i + 1}. {Path(musique['path']).name}")
+
+        lecteur.jouer()
+
+        print("\nLecture de la playlist démarrée.")
+        print("p : pause | r : reprendre | n : suivant")
+        print("b : précédent | s : arrêter | q : quitter")
+
+        while not lecteur.terminee:
+            lecteur.verifier_fin()
+
+            if lecteur.terminee:
+                break
+
+            if msvcrt.kbhit():
+                commande = msvcrt.getwch().lower()
+
+                if commande == "p":
+                    lecteur.pause()
+                    print("\nLecture en pause.")
+
+                elif commande == "r":
+                    lecteur.reprendre()
+                    print("\nReprise de la lecture.")
+
+                elif commande == "n":
+                    lecteur.suivant()
+                    if not lecteur.terminee:
+                        print("\nMorceau suivant.")
+
+                elif commande == "b":
+                    lecteur.precedent()
+                    print("\nMorceau précédent.")
+
+                elif commande == "s":
+                    lecteur.arreter()
+                    print("\nLecture arrêtée.")
+                    break
+
+                elif commande == "q":
+                    lecteur.arreter()
+                    print("\nFermeture du lecteur.")
+                    break
+
+            time.sleep(0.1)
+
+        if lecteur.terminee:
+            print("\nFin de la playlist.")
+
+    except (FileNotFoundError, ValueError, RuntimeError) as erreur:
+        print(f"\nErreur : {erreur}")
+
+    finally:
+        lecteur.arreter()
+        lecteur.audio.fermer()
+
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
 
-    if not args.file and not args.directory:
+    # Vérifier qu'une source a été fournie.
+    if not args.file and not args.directory and not args.playlist:
         print("Erreur : aucun paramètre. Tapez -h (ou --help) pour obtenir de l'aide.")
         sys.exit(1)
 
+    # Vérifier les options réservées à un fichier individuel.
     if args.set and not args.file:
         print("Erreur : --set s'utilise avec -f (un fichier).")
         sys.exit(1)
@@ -189,9 +270,10 @@ def main():
         sys.exit(1)
 
     if args.play and not args.file:
-        print("Erreur : --play s'utilise avec -f (un fichier).")
+        print("Erreur : -p s'utilise avec -f (un fichier).")
         sys.exit(1)
 
+    # CAS 1 : traitement d'un seul fichier audio.
     if args.file:
         if args.set:
             try:
@@ -199,36 +281,63 @@ def main():
             except (FileNotFoundError, ValueError) as error:
                 print(f"Erreur : {error}")
                 sys.exit(1)
+
             print("Tags modifiés.")
+
         try:
             metadata = read_metadata(args.file)
         except (FileNotFoundError, ValueError) as error:
             print(f"Erreur : {error}")
             sys.exit(1)
+
         display_metadata(metadata)
 
         if args.api:
             try:
-                infos = album_complet(metadata["artist"], metadata["album"], metadata["title"])
+                infos = album_complet(
+                    metadata["artist"],
+                    metadata["album"],
+                    metadata["title"]
+                )
             except (ValueError, ConnectionError) as error:
                 print(f"Erreur : {error}")
                 sys.exit(1)
+
             display_album(infos)
 
         if args.output:
-            generer_playlist([metadata], args.output, Path(args.file).stem)
+            generer_playlist(
+                [metadata],
+                args.output,
+                Path(args.file).stem
+            )
 
         if args.play:
             controler_lecture(args.file)
+
+    # CAS 2 : exploration d'un dossier.
     elif args.directory:
         if not Path(args.directory).is_dir():
             print(f"Erreur : dossier introuvable : {args.directory}")
             sys.exit(1)
+
         musiques = Scanner(args.directory).scan()
         display_musiques(musiques)
 
         if args.output:
-            generer_playlist(musiques, args.output, Path(args.directory).name)
+            generer_playlist(
+                musiques,
+                args.output,
+                Path(args.directory).name
+            )
+
+    # CAS 3 : lecture d'une playlist XSPF.
+    elif args.playlist:
+        controler_playlist(args.playlist)
+
+
+if __name__ == "__main__":
+    main()
 
 
 if __name__ == "__main__":

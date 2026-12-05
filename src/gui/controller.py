@@ -17,8 +17,9 @@ from library.cover import chemin_cover, enregistrer_cover, extraire_cover
 from library.metadata import read_metadata
 from library.scanner import Scanner
 from library.tags import EDITABLE_TAGS, modify_tags
-from library.playlist import sauvPlaylist
+from library.playlist import sauvPlaylist, lirePlaylist
 from library.player import LecteurAudio
+from library.playlist_player import LecteurPlaylist
 
 
 TEMP_COVER = Path(tempfile.gettempdir()) / "music_library_cover_download.jpg"
@@ -69,8 +70,11 @@ class Controller:
         self.details = window.details
 
 
-        self.track = None        # morceau sélectionné (dictionnaire de Scanner)
+        self.track = None
         self.audio = LecteurAudio()
+        self.playlist_player = LecteurPlaylist()
+        self.playlist_player.audio = self.audio
+        self.playlist_active = False
         self.position_depart = 0
 
         self.timer = QTimer()
@@ -88,6 +92,7 @@ class Controller:
         window.details.album_info_requested.connect(self.fetch_album_info)
         window.details.edit_tags_requested.connect(self.edit_tags)
         window.playlist.save_button.clicked.connect(self.save_playlist)
+        window.playlist.open_button.clicked.connect(self.open_playlist)
         window.player.play_toggled.connect(self.toggle_playback)
         window.player.stop_button.clicked.connect(self.stop_playback)
         window.player.seek_requested.connect(self.seek_playback)
@@ -96,13 +101,66 @@ class Controller:
 
     # ---------- Exploration d'un dossier ----------
 
+
     def previous_track(self):
         """Lance le morceau précédent."""
-        self.change_track(-1)
+
+        if self.playlist_active:
+            ancien_index = self.playlist_player.index_actuel
+
+            self.playlist_player.precedent()
+
+            if self.playlist_player.index_actuel != ancien_index:
+                self.afficher_morceau_playlist()
+        else:
+            self.change_track(-1)
 
     def next_track(self):
         """Lance le morceau suivant."""
-        self.change_track(1)
+
+        if self.playlist_active:
+            ancien_index = self.playlist_player.index_actuel
+
+            self.playlist_player.suivant()
+
+            if self.playlist_player.terminee:
+                self.timer.stop()
+                self.window.player.play_button.setChecked(False)
+                return
+
+            if self.playlist_player.index_actuel != ancien_index:
+                self.afficher_morceau_playlist()
+        else:
+            self.change_track(1)
+
+
+
+    def afficher_morceau_playlist(self):
+        """Actualise l'interface avec le morceau courant de la playlist."""
+
+        self.track = self.playlist_player.musiques[
+            self.playlist_player.index_actuel
+        ]
+
+        self.position_depart = 0
+
+        self.window.player.set_track_duration(self.track["duration"])
+        self.window.player.progress_slider.setValue(0)
+
+        self.details.show_track_info(
+            self.track["title"],
+            f"{self.track['artist']} - {self.track['album']}"
+        )
+
+        self.details.set_album_button_enabled(True)
+        self._load_local_cover()
+
+        self.window.player.play_button.blockSignals(True)
+        self.window.player.play_button.setChecked(True)
+        self.window.player.play_button.blockSignals(False)
+
+        self.timer.start()
+
 
     def change_track(self, direction):
         """Sélectionne et lance le morceau précédent ou suivant."""
@@ -273,6 +331,41 @@ class Controller:
         except Exception as erreur:
             self.details.show_error(str(erreur))
 
+
+    def open_playlist(self):
+        """Ouvre une playlist XSPF et affiche ses morceaux."""
+
+        chemin = self.window.ask_open_playlist()
+
+        if not chemin:
+            return
+
+        try:
+            chemins = lirePlaylist(chemin)
+
+            musiques = []
+
+            for musique in chemins:
+                metadata = read_metadata(musique["path"])
+                musiques.append(metadata)
+
+            self.window.playlist.set_tracks(musiques)
+            self.playlist_player.charger(musiques)
+            self.playlist_active = True
+            self.playlist_player.index_actuel = 0
+
+            if musiques:
+                self.track = musiques[0]
+                self.window.player.set_track_duration(self.track["duration"])
+                self.details.show_track_info(
+                    self.track["title"],
+                    f"{self.track['artist']} - {self.track['album']}"
+                )
+                self._load_local_cover()
+
+        except Exception as erreur:
+            self.details.show_error(str(erreur))
+    
     def stop_playback(self):
         """Arrête complètement la lecture du morceau."""
         self.timer.stop()

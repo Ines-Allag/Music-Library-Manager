@@ -8,6 +8,10 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
+# des imports pour lir playlist
+from urllib.parse import urlparse
+from urllib.request import url2pathname
+
 NAMESPACE = "http://xspf.org/ns/0/"
 UNKNOWN = "Inconnu" 
 DEFAULT_OUTPUT = "playlist.xspf"
@@ -119,3 +123,47 @@ def sauvPlaylist(musiques, chemin=DEFAULT_OUTPUT, titre="Playlist"):
     except OSError as erreur:
         raise OSError(f"Impossible d'écrire la playlist : {chemin} ({erreur})")
     return chemin
+
+
+def lirePlaylist(chemin):
+    """Lit un fichier XSPF et retourne la liste des morceaux."""
+
+    chemin = Path(chemin)
+
+    if not chemin.is_file():
+        raise FileNotFoundError(f"Playlist introuvable : {chemin}")
+
+    try:
+        arbre = ET.parse(chemin)
+    except ET.ParseError as erreur:
+        raise ValueError(f"Fichier XSPF invalide : {erreur}")
+
+    racine = arbre.getroot()
+
+    espace = {"xspf": NAMESPACE}
+
+    pistes = racine.findall("xspf:trackList/xspf:track", espace)
+
+    musiques = []
+
+    for piste in pistes:
+        element = piste.find("xspf:location", espace)
+
+        if element is None or not element.text:
+            continue
+
+        url = urlparse(element.text.strip())
+
+        if url.scheme != "file":
+            continue
+
+        chemin_musique = url2pathname(url.path)
+
+        musiques.append({
+            "path": chemin_musique
+        })
+
+    if not musiques:
+        raise ValueError("La playlist ne contient aucun morceau exploitable.")
+
+    return musiques

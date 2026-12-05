@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 import pygame
-from PyQt6.QtCore import QObject, pyqtSignal,QTimer
+from PyQt6.QtCore import QObject, pyqtSignal, QTimer, Qt
 
 from cli.cli import format_duration
 from library.api import album_complet, telecharger_image
@@ -93,6 +93,7 @@ class Controller:
         window.details.edit_tags_requested.connect(self.edit_tags)
         window.playlist.save_button.clicked.connect(self.save_playlist)
         window.playlist.open_button.clicked.connect(self.open_playlist)
+        window.playlist.tracks.currentRowChanged.connect(self.on_playlist_track_selected)
         window.player.play_toggled.connect(self.toggle_playback)
         window.player.stop_button.clicked.connect(self.stop_playback)
         window.player.seek_requested.connect(self.seek_playback)
@@ -227,26 +228,88 @@ class Controller:
         """Explore le dossier et ses sous-dossiers sans bloquer la fenêtre."""
         self.table.set_message("Scanning...")
         worker = Worker(Scanner(dossier).scan)
-        worker.done.connect(self.table.set_tracks)
+        worker.done.connect(self.on_library_loaded)
         worker.failed.connect(lambda message: self.table.set_message(f"Error: {message}"))
         self.scan_worker = worker
         worker.start()
 
     # ---------- Morceau sélectionné ----------
 
+    #creation d un playlist par default
+    def on_library_loaded(self, musiques):
+        """Charge les morceaux dans la bibliothèque et la playlist par défaut."""
+
+        self.table.set_tracks(musiques)
+        self.window.playlist.set_tracks(musiques)
+        self.playlist_player.charger(musiques)
+        self.playlist_active = bool(musiques)
+
     def on_track_selected(self, track):
-        """Affiche le morceau sélectionné et sa pochette locale."""
+        """Affiche le morceau sélectionné et synchronise la playlist."""
+
         self.track = track
+        if self.playlist_active:
+
+            index_trouve = None
+
+            for index, musique in enumerate(self.playlist_player.musiques):
+                if musique["path"] == track["path"]:
+                    index_trouve = index
+                    break
+
+            if index_trouve is not None:
+                self.playlist_player.index_actuel = index_trouve
+
+                self.window.playlist.tracks.setCurrentRow(index_trouve)
+
+            else:
+                self.playlist_active = False
+
         self.window.player.set_track_duration(track["duration"])
-        self.details.show_track_info(track["title"], f"{track['artist']} - {track['album']}")
+
+        self.details.show_track_info(
+            track["title"],
+            f"{track['artist']} - {track['album']}"
+        )
+
         self.details.set_album_button_enabled(True)
         self._load_local_cover()
 
         infos = self.cache.get(self._album_key(track))
+
         if infos:
             self.details.show_album(infos)
         else:
-            self.details.set_text('Click "Album info" to load the album details and the lyrics.')
+            self.details.set_text(
+                'Click "Album info" to load the album details and the lyrics.'
+            )
+
+
+    def on_playlist_track_selected(self, index):
+        """Synchronise la sélection de la playlist avec la bibliothèque."""
+
+        if index < 0:
+            return
+
+        item = self.window.playlist.tracks.item(index)
+        track = item.data(Qt.ItemDataRole.UserRole)
+
+        if track is None:
+            return
+
+        self.playlist_player.index_actuel = index
+        self.playlist_active = True
+
+        for ligne in range(self.table.table.rowCount()):
+
+            item_table = self.table.table.item(ligne, 0)
+            musique = item_table.data(Qt.ItemDataRole.UserRole)
+
+            if musique["path"] == track["path"]:
+                self.table.table.selectRow(ligne)
+                return
+
+        self.on_track_selected(track)
 
     def on_selection_cleared(self):
         """Remet le panneau de détails à zéro (nouveau scan : l'ancien morceau n'existe plus)."""

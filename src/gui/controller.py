@@ -427,6 +427,8 @@ class Controller:
         """Appelée quand l'utilisateur clique sur "Edit tags"."""
         if self.track is None:
             return
+        if self.audio.etat_lecture == "lecture":
+            self.window.player.play_button.setChecked(False)  # met la musique en pause
         actuels = {}
         for tag in EDITABLE_TAGS:
             valeur = self.track[tag]
@@ -443,6 +445,12 @@ class Controller:
                 changes[tag] = valeur
         if len(changes) == 0:
             return
+
+        # Windows bloque un fichier encore ouvert par le lecteur (même en pause ou
+        # arrêté) : on referme le lecteur avant d'écrire
+        self.stop_playback()
+        if pygame.mixer.get_init():
+            pygame.mixer.music.unload()
 
         try:
             modify_tags(self.track["path"], changes)

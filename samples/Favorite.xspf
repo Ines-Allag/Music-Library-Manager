@@ -1,0 +1,29 @@
+<?xml version='1.0' encoding='utf-8'?>
+<playlist version="1" xmlns="http://xspf.org/ns/0/">
+  <title>Favorite</title>
+  <date>2026-12-06T14:11:41+01:00</date>
+  <trackList>
+    <track>
+      <location>file:///C:/Users/Tchounda/Desktop/Music_Library_Manager/samples/api_test/Daft%20Punk%20-%20Get%20Lucky%20%28Feat.%20Pharrell%20Williams%29.mp3</location>
+      <title>Daft Punk - Get Lucky (Feat. Pharrell Williams)</title>
+      <creator>Daft Punk</creator>
+      <album>Random Access Memories</album>
+      <duration>368118</duration>
+    </track>
+    <track>
+      <location>file:///C:/Users/Tchounda/Desktop/Music_Library_Manager/samples/api_test/The%20Weeknd%20-%20Save%20Your%20Tears%20%28Remix%29.mp3</location>
+      <title>Save Your Tears (Remix)</title>
+      <creator>The Weeknd</creator>
+      <album>Save Your Tears (Remix)</album>
+      <trackNum>1</trackNum>
+      <duration>191014</duration>
+    </track>
+    <track>
+      <location>file:///C:/Users/Tchounda/Desktop/Music_Library_Manager/samples/api_test/Coldplay%20-%20Dont%20Panic.mp3</location>
+      <title>Coldplay - Don't Panic</title>
+      <creator>Coldplay</creator>
+      <album>Parachutes</album>
+      <duration>137273</duration>
+    </track>
+  </trackList>
+</playlist>

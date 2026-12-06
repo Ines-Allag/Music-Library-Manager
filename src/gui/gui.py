@@ -21,8 +21,8 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
-    QSlider, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
-    QWidget,
+    QSlider, QStackedWidget, QStyle, QTableWidget, QTableWidgetItem, QTextEdit,
+    QVBoxLayout, QWidget,
 )
 
 from library.metadata import read_metadata
@@ -930,6 +930,32 @@ class AlbumPage(QFrame):
 # BARRE DE LECTURE
 # ======================================================================
 
+class SeekSlider(QSlider):
+    """Barre de progression : cliquer ou glisser place le curseur sous la souris.
+
+    Signal :
+        seek(int) : émis au relâchement de la souris, avec la position choisie (0 à 100).
+    """
+
+    seek = pyqtSignal(int)
+
+    def _suivre_souris(self, event):
+        self.setSliderDown(True)  # le controller ne bouge plus la barre pendant le geste
+        x = int(event.position().x())
+        self.setValue(QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), x, self.width()))
+
+    def mousePressEvent(self, event):
+        self._suivre_souris(event)
+
+    def mouseMoveEvent(self, event):
+        self._suivre_souris(event)
+
+    def mouseReleaseEvent(self, event):
+        self._suivre_souris(event)
+        self.setSliderDown(False)
+        self.seek.emit(self.value())
+
+
 class PlayerBar(QFrame):
     """Barre de lecture style YouTube : progression au-dessus, contrôles dessous."""
 
@@ -946,12 +972,10 @@ class PlayerBar(QFrame):
         layout.setSpacing(4)
 
         # Ligne du haut : barre de progression sur toute la largeur
-        self.progress_slider = QSlider(Qt.Orientation.Horizontal)
+        self.progress_slider = SeekSlider(Qt.Orientation.Horizontal)
         self.progress_slider.setRange(0, 100)
         self.progress_slider.setValue(0)
-        self.progress_slider.setTracking(False)
-        self.progress_slider.sliderReleased.connect(
-            lambda: self.seek_requested.emit(self.progress_slider.value()))
+        self.progress_slider.seek.connect(self.seek_requested.emit)
         layout.addWidget(self.progress_slider)
 
         # Ligne du bas : temps à gauche, contrôles au centre, morceau en cours à droite.

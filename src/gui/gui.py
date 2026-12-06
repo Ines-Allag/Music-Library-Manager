@@ -1,8 +1,10 @@
 """DESIGN du GUI : toute l'interface est dans ce fichier (aucune fonctionnalité).
 
 Contenu : palette et style, icônes, puis les zones de la fenêtre (barre latérale,
-tableau des morceaux, panneau de détails, playlist, lecteur) et la fenêtre principale.
-Ce fichier n'appelle jamais src/library : les fonctionnalités sont dans controller.py.
+tableau des morceaux, panneau de détails, playlist, lecteur), les trois pages
+(Library, Playlists, Album info) et la fenêtre principale.
+Ce fichier n'appelle pas src/library (seule exception : le glisser-déposer lit les
+métadonnées du morceau déposé) : les fonctionnalités sont dans controller.py.
 Le design émet des signaux (clics, sélection) et expose des méthodes d'affichage
 (show_..., set_...) que le controller utilise.
 
@@ -13,18 +15,17 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PyQt6.QtCore import QPointF, QSize, Qt, pyqtSignal,QMimeData
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap, QPolygonF
+from PyQt6.QtCore import QMimeData, QPointF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPixmap, QPolygonF
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QFileDialog, QFrame,
-    QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMessageBox,
-    QPushButton, QSlider, QTableWidget, QTableWidgetItem, QTextEdit,QListWidgetItem,
-    QVBoxLayout, QWidget,QDialog, QDialogButtonBox, QFormLayout, QLineEdit,QMenu
+    QAbstractItemView, QApplication, QButtonGroup, QDialog, QDialogButtonBox,
+    QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
+    QSlider, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
+    QWidget,
 )
 
 from library.metadata import read_metadata
-
-
 
 
 # ======================================================================
@@ -33,9 +34,11 @@ from library.metadata import read_metadata
 
 BG = "#0C090D"        # fond de la fenêtre
 CARD = "#0B0A0C"      # cartes et barre latérale
+SOFT = "#1A161B"      # fonds légèrement éclaircis (statistiques, pochette vide)
 BORDER = "#2E292E"    # bordures fines
 ACCENT = "#B58AB0"    # mauve principal
 ACCENT_LIGHT = "#E2A9D6"
+SELECTION = "#2A2029"
 TEXT = "#FFFFFF"
 TEXT_MUTED = "#8E8890"
 
@@ -44,9 +47,9 @@ QMainWindow, #root {{ background: {BG}; }}
 QMessageBox, QDialog {{ background: {CARD}; }}
 QWidget {{ color: {TEXT}; font-family: 'Poppins', 'Segoe UI', sans-serif; font-size: 13px; }}
 QLineEdit {{
-    background-color: #1A161B;
-    color: #FFFFFF;
-    border: 1px solid #8E8890;
+    background-color: {SOFT};
+    color: {TEXT};
+    border: 1px solid {TEXT_MUTED};
     border-radius: 6px;
     padding: 6px;
 }}
@@ -60,11 +63,16 @@ QLineEdit {{
 /* Texte */
 QLabel {{ background: transparent; }}
 #title {{ font-size: 20px; font-weight: 600; }}
+#bigTitle {{ font-size: 26px; font-weight: 700; }}
 #muted {{ color: {TEXT_MUTED}; }}
+#small {{ color: {TEXT_MUTED}; font-size: 11px; }}
+#accent {{ color: {ACCENT_LIGHT}; }}
 #brand {{ font-size: 16px; font-weight: 600; }}
 #cardTitle {{ font-size: 15px; font-weight: 600; }}
+#section {{ color: {ACCENT}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
+#empty {{ color: {TEXT_MUTED}; font-size: 14px; }}
 #cover {{
-    background: #1A161B;
+    background: {SOFT};
     border: 1px dashed {BORDER};
     border-radius: 14px;
     color: {TEXT_MUTED};
@@ -78,12 +86,14 @@ QPushButton {{
     padding: 6px 16px;
 }}
 QPushButton:hover {{ border-color: {ACCENT_LIGHT}; }}
+QPushButton:disabled {{ color: {TEXT_MUTED}; border-color: {BORDER}; }}
 QPushButton#primary {{
     background: {ACCENT};
     border-color: {ACCENT};
     color: #1A1418;
     font-weight: 600;
 }}
+QPushButton#primary:disabled {{ background: {SELECTION}; border-color: {SELECTION}; color: {TEXT_MUTED}; }}
 QPushButton#play {{
     background: {ACCENT};
     border: none;
@@ -121,14 +131,14 @@ QPushButton#iconBtn {{
     padding: 0px;
     min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px;
 }}
-QPushButton#iconBtn:hover {{ background: #2A2029; }}
+QPushButton#iconBtn:hover {{ background: {SELECTION}; }}
 
 /* Tableau */
 QTableWidget {{
     background: transparent;
     border: none;
     gridline-color: transparent;
-    selection-background-color: #2A2029;
+    selection-background-color: {SELECTION};
     selection-color: {ACCENT_LIGHT};
     outline: none;
 }}
@@ -148,8 +158,25 @@ QListWidget, QTextEdit {{
     outline: none;
     background: transparent;
     border: none;
-    selection-background-color: #2A2029;
+    selection-background-color: {SELECTION};
 }}
+QListWidget::item {{ padding: 6px 8px; border-radius: 8px; }}
+QListWidget::item:selected {{ background: {SELECTION}; color: {ACCENT_LIGHT}; }}
+QListWidget#playlists::item {{ padding: 10px 12px; border-bottom: 1px solid {BORDER}; border-radius: 0px; }}
+QListWidget#playlists::item:selected {{ background: {SELECTION}; border-radius: 10px; }}
+QTextEdit#lyrics {{ font-size: 14px; }}
+
+/* Barres de défilement fines */
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 4px; min-height: 24px; }}
+QScrollBar::handle:vertical:hover {{ background: {ACCENT}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 4px; min-width: 24px; }}
+QScrollBar::handle:horizontal:hover {{ background: {ACCENT}; }}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; }}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
 
 /* Menu clic droit */
 QMenu {{
@@ -159,7 +186,7 @@ QMenu {{
     padding: 4px;
 }}
 QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
-QMenu::item:selected {{ background: #2A2029; color: {ACCENT_LIGHT}; }}
+QMenu::item:selected {{ background: {SELECTION}; color: {ACCENT_LIGHT}; }}
 
 /* Barre de progression */
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
@@ -179,6 +206,15 @@ def make_card(layout):
     return card
 
 
+def make_label(text="", name=None, wrap=False):
+    """Crée un QLabel avec un style (objectName) et, si besoin, le retour à la ligne."""
+    label = QLabel(text)
+    if name:
+        label.setObjectName(name)
+    label.setWordWrap(wrap)
+    return label
+
+
 # ======================================================================
 # OUTILS
 # ======================================================================
@@ -187,6 +223,7 @@ def format_duration(seconds):
     """Transforme des secondes en 'minutes:secondes' (ex. 185.4 -> 3:05)."""
     minutes, secs = divmod(int(seconds), 60)
     return f"{minutes}:{secs:02d}"
+
 
 
 # ======================================================================
@@ -214,6 +251,20 @@ def make_icon(kind, color=TEXT):
     elif kind == "prev":
         painter.drawPolygon(QPolygonF([QPointF(54, 10), QPointF(54, 54), QPointF(22, 32)]))
         painter.drawRoundedRect(10, 10, 8, 44, 3, 3)
+    elif kind == "library":   # trois barres verticales (étagère de disques)
+        painter.drawRoundedRect(10, 12, 9, 42, 3, 3)
+        painter.drawRoundedRect(25, 12, 9, 42, 3, 3)
+        painter.drawPolygon(QPolygonF([QPointF(40, 16), QPointF(48, 13), QPointF(58, 50), QPointF(50, 53)]))
+    elif kind == "playlist":  # trois lignes et une note
+        painter.drawRoundedRect(8, 12, 34, 7, 3, 3)
+        painter.drawRoundedRect(8, 27, 34, 7, 3, 3)
+        painter.drawRoundedRect(8, 42, 20, 7, 3, 3)
+        painter.drawEllipse(36, 40, 14, 12)
+        painter.drawRoundedRect(46, 14, 5, 34, 2, 2)
+    elif kind == "album":     # disque avec un trou au centre
+        painter.drawEllipse(6, 6, 52, 52)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        painter.drawEllipse(26, 26, 12, 12)
     painter.end()
     return pix
 
@@ -228,11 +279,18 @@ def icon_button(kind):
 
 
 # ======================================================================
-# BARRE LATERALE
+# BARRE LATERALE : navigation entre les pages
 # ======================================================================
 
 class Sidebar(QFrame):
-    """Barre latérale : logo et navigation."""
+    """Barre latérale : logo, navigation entre les 3 pages, ouverture de dossier.
+
+    Signal :
+        page_requested(int) : 0 = Library, 1 = Playlists, 2 = Album info.
+    """
+
+    PAGES = [("Library", "library"), ("Playlists", "playlist"), ("Album info", "album")]
+    page_requested = pyqtSignal(int)
 
     def __init__(self):
         super().__init__()
@@ -243,26 +301,39 @@ class Sidebar(QFrame):
         layout.setContentsMargins(16, 20, 16, 20)
         layout.setSpacing(6)
 
-        brand = QLabel("Music Library")
-        brand.setObjectName("brand")
-        layout.addWidget(brand)
+        layout.addWidget(make_label("Music Library", "brand"))
         layout.addSpacing(16)
 
         # Boutons cochables, un seul actif à la fois (comme des onglets)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
-        for text in ["Library", "Playlists", "Album info"]:
+        for index, (text, icon) in enumerate(self.PAGES):
             button = QPushButton(text)
             button.setObjectName("nav")
             button.setCheckable(True)
-            self.group.addButton(button)
+            button.setIcon(self._nav_icon(icon))
+            button.setIconSize(QSize(16, 16))
+            self.group.addButton(button, index)
             layout.addWidget(button)
-        self.group.buttons()[0].setChecked(True)
+        self.group.button(0).setChecked(True)
+        self.group.idClicked.connect(self.page_requested.emit)
 
         layout.addStretch()
         self.open_folder_button = QPushButton("Open folder")
+        self.open_folder_button.setObjectName("primary")
         layout.addWidget(self.open_folder_button)
 
+    @staticmethod
+    def _nav_icon(kind):
+        """Icône grise au repos, blanche sur la page active."""
+        icon = QIcon()
+        icon.addPixmap(make_icon(kind, TEXT_MUTED), QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(make_icon(kind, TEXT), QIcon.Mode.Normal, QIcon.State.On)
+        return icon
+
+    def set_page(self, index):
+        """Coche le bouton de la page affichée (sans émettre de signal)."""
+        self.group.button(index).setChecked(True)
 
 # ======================================================================
 # TABLEAU DES MORCEAUX
@@ -274,6 +345,7 @@ class DurationItem(QTableWidgetItem):
     def __lt__(self, other):
         return self.data(Qt.ItemDataRole.UserRole) < other.data(Qt.ItemDataRole.UserRole)
 
+
 class DraggableTableWidget(QTableWidget):
     """Tableau permettant de glisser des morceaux."""
 
@@ -281,20 +353,15 @@ class DraggableTableWidget(QTableWidget):
         """Prépare les données du morceau sélectionné pour le glisser-déposer."""
         rows = self.selectionModel().selectedRows()
         mime = QMimeData()
-
         if rows:
-            row = rows[0].row()
-            item = self.item(row, 0)
-            musique = item.data(Qt.ItemDataRole.UserRole)
-
+            musique = self.item(rows[0].row(), 0).data(Qt.ItemDataRole.UserRole)
             mime.setText(musique["path"])
-
         return mime
 
 
 class DropPlaylistWidget(QListWidget):
     """Liste permettant de recevoir des morceaux par glisser-déposer."""
-    tracks_changed = pyqtSignal()  # émis quand un morceau est ajouté par drop
+    tracks_changed = pyqtSignal()  # émis quand un morceau est ajouté ou retiré
 
     def dragEnterEvent(self, event):
         """Autorise le glissement d'un morceau vers la playlist."""
@@ -309,28 +376,32 @@ class DropPlaylistWidget(QListWidget):
     def dropEvent(self, event):
         """Récupère le morceau déposé et l'ajoute à la playlist."""
         path = event.mimeData().text()
+        if not path:
+            return
 
-        if path:
-            # Vérifie si le morceau est déjà dans la playlist.
-            for index in range(self.count()):
-                item = self.item(index)
-                musique = item.data(Qt.ItemDataRole.UserRole)
+        # Vérifie si le morceau est déjà dans la playlist.
+        for index in range(self.count()):
+            musique = self.item(index).data(Qt.ItemDataRole.UserRole)
+            if musique is not None and musique["path"] == path:
+                event.ignore()
+                return
 
-                if musique is not None and musique["path"] == path:
-                    event.ignore()
-                    return
-
-            if self.count() == 1 and self.item(0).text() == "Drop tracks here":
-                self.clear()
-
+        # Un fichier illisible ou qui n'est pas de la musique est simplement refusé
+        try:
             musique = read_metadata(path)
-            item = QListWidgetItem(musique["title"])
-            item.setData(Qt.ItemDataRole.UserRole, musique)
-            self.addItem(item)
+        except (FileNotFoundError, ValueError, OSError):
+            event.ignore()
+            return
 
-            event.acceptProposedAction()
-            self.tracks_changed.emit()
+        if self.count() == 1 and self.item(0).text() == "Drop tracks here":
+            self.clear()
 
+        item = QListWidgetItem(musique["title"])
+        item.setData(Qt.ItemDataRole.UserRole, musique)
+        self.addItem(item)
+
+        event.acceptProposedAction()
+        self.tracks_changed.emit()
 
     def remove_selected(self):
         """Retire de la playlist le morceau sélectionné (il pourra être rajouté ensuite)."""
@@ -363,16 +434,16 @@ class DropPlaylistWidget(QListWidget):
             return  # clic dans le vide ou sur le texte d'aide
 
         item.setSelected(True)
-
         menu = QMenu(self)
         retirer = menu.addAction("Remove from playlist")
         if menu.exec(event.globalPos()) == retirer:
             self.remove_selected()
 
+
 class TrackTable(QFrame):
     """Carte contenant le tableau. Une ligne = un morceau.
 
-    Signal :
+    Signaux :
         track_selected(dict) : émis quand l'utilisateur sélectionne un morceau,
             avec le dictionnaire complet renvoyé par Scanner (path, title...).
         selection_cleared() : émis quand le tableau est vidé avant un nouveau remplissage.
@@ -380,7 +451,7 @@ class TrackTable(QFrame):
 
     HEADERS = ["Title", "Artist", "Album", "Duration", "Format"]
     track_selected = pyqtSignal(dict)
-    selection_cleared = pyqtSignal()  # émis quand le tableau est vidé (nouveau scan)
+    selection_cleared = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -388,9 +459,12 @@ class TrackTable(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
 
-        self.title = QLabel("Tracks")
-        self.title.setObjectName("cardTitle")
-        layout.addWidget(self.title)
+        header = QHBoxLayout()
+        self.title = make_label("Tracks", "cardTitle")
+        header.addWidget(self.title)
+        header.addStretch()
+        header.addWidget(make_label("Drag a track to the playlist ↓", "small"))
+        layout.addLayout(header)
 
         self.table = DraggableTableWidget(0, len(self.HEADERS))
         self.table.setDragEnabled(True)
@@ -430,6 +504,7 @@ class TrackTable(QFrame):
                 if column == 0:
                     # le dictionnaire du morceau est rangé dans la 1re case de la ligne
                     item.setData(Qt.ItemDataRole.UserRole, musique)
+                item.setToolTip(musique["path"])  # emplacement visible au survol
                 self.table.setItem(row, column, item)
         self.table.setSortingEnabled(True)
 
@@ -446,33 +521,45 @@ class TrackTable(QFrame):
             self.track_selected.emit(item.data(Qt.ItemDataRole.UserRole))
 
     def update_selected(self, musique):
+        """Rafraîchit la ligne sélectionnée après une modification des tags."""
         rows = self.table.selectionModel().selectedRows()
-
         if not rows:
             return
-
         row = rows[0].row()
-
         self.table.item(row, 0).setText(musique["title"])
+        self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, musique)
         self.table.item(row, 1).setText(musique["artist"])
         self.table.item(row, 2).setText(musique["album"])
+
+
 # ======================================================================
-# PANNEAU DE DETAILS (pochette, infos d'album, paroles)
+# PANNEAU DE DETAILS (morceau sélectionné)
 # ======================================================================
 
 COVER_SIZE = 268
 
 
 class DetailsPanel(QFrame):
-    """Panneau de détails du morceau sélectionné.
+    """Panneau de détails du morceau sélectionné (page Library).
 
-    Signaux (émis quand l'utilisateur clique) :
+    Signaux émis quand l'utilisateur clique :
         album_info_requested : bouton "Album info".
         edit_tags_requested : bouton "Edit tags".
+    Signaux internes au design (la page Album info recopie ce panneau) :
+        cover_changed(QPixmap) : nouvelle pochette (pixmap vide = pas de pochette).
+        info_changed(str, str) : nouveau titre et sous-titre.
+        album_loaded(dict) : infos complètes de l'album reçues.
+        message_changed(str) : message à afficher (recherche en cours, erreur...).
+        album_enabled_changed(bool) : bouton "Album info" activé ou non.
     """
 
     album_info_requested = pyqtSignal()
     edit_tags_requested = pyqtSignal()
+    cover_changed = pyqtSignal(QPixmap)
+    info_changed = pyqtSignal(str, str)
+    album_loaded = pyqtSignal(dict)
+    message_changed = pyqtSignal(str)
+    album_enabled_changed = pyqtSignal(bool)
 
     def __init__(self):
         super().__init__()
@@ -489,14 +576,12 @@ class DetailsPanel(QFrame):
         self.cover.setFixedSize(COVER_SIZE, COVER_SIZE)
         layout.addWidget(self.cover, alignment=Qt.AlignmentFlag.AlignHCenter)
 
-        self.title = QLabel("No track selected")
-        self.title.setObjectName("title")
-        self.title.setWordWrap(True)
+        self.title = make_label("No track selected", "title", wrap=True)
         layout.addWidget(self.title)
-        self.subtitle = QLabel("")
-        self.subtitle.setObjectName("muted")
-        self.subtitle.setWordWrap(True)
+        self.subtitle = make_label("", "muted", wrap=True)
         layout.addWidget(self.subtitle)
+        self.location = make_label("", "small")  # emplacement du fichier
+        layout.addWidget(self.location)
 
         buttons = QHBoxLayout()
         self.edit_button = QPushButton("Edit tags")
@@ -508,9 +593,11 @@ class DetailsPanel(QFrame):
         buttons.addWidget(self.album_button)
         layout.addLayout(buttons)
 
-        self.text = QTextEdit()
-        self.text.setReadOnly(True)
+        # Petit message d'état ; le détail de l'album est sur la page "Album info"
+        self.text = make_label("", "muted", wrap=True)
+        self.text.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.text)
+        layout.addStretch()
 
         self.show_placeholder()
 
@@ -520,6 +607,13 @@ class DetailsPanel(QFrame):
         """Affiche le titre et la ligne 'artiste - album'."""
         self.title.setText(title)
         self.subtitle.setText(subtitle)
+        self.info_changed.emit(title, subtitle)
+
+    def show_location(self, path):
+        """Affiche l'emplacement du fichier (raccourci au milieu, complet au survol)."""
+        metrics = QFontMetrics(self.location.font())
+        self.location.setText(metrics.elidedText(path, Qt.TextElideMode.ElideMiddle, COVER_SIZE))
+        self.location.setToolTip(path)
 
     def show_cover_bytes(self, data):
         """Affiche une image donnée en octets. Retourne False si elle est invalide."""
@@ -536,24 +630,22 @@ class DetailsPanel(QFrame):
         self.cover.clear()
         self.cover.setText("No cover")
         self.cover.setStyleSheet("")
+        self.cover_changed.emit(QPixmap())
 
     def set_text(self, text):
-        """Écrit un texte dans la zone du bas (message, erreur...)."""
-        self.text.setPlainText(text)
+        """Affiche un message (recherche en cours, erreur...) ici et sur la page Album info."""
+        self.text.setText(text)
+        self.message_changed.emit(text)
 
     def set_album_button_enabled(self, enabled):
         self.album_button.setEnabled(enabled)
+        self.album_enabled_changed.emit(enabled)
 
     def show_album(self, infos):
-        """Écrit les infos de l'album et les paroles de chaque piste."""
-        lines = [f"{infos['title']} - {infos['artist']} ({infos['date']})"]
-        if infos["genres"]:
-            lines.append("Genres: " + ", ".join(infos["genres"]))
-        for piste in infos["tracks"]:
-            lines.append("")
-            lines.append(f"{piste['number']}. {piste['title']} ({format_duration(piste['duration'])})")
-            lines.append(piste.get("lyrics") or "(lyrics not available)")
-        self.text.setPlainText("\n".join(lines))
+        """Résumé ici ; le détail (pistes, paroles) est affiché sur la page Album info."""
+        self.text.setText(f"{infos['title']} ({infos['date']})\n"
+                          "Details and lyrics on the Album info page.")
+        self.album_loaded.emit(infos)
 
     def ask_cover_validation(self):
         """Demande à l'utilisateur de valider la pochette affichée. Retourne True/False."""
@@ -575,11 +667,12 @@ class DetailsPanel(QFrame):
             COVER_SIZE, COVER_SIZE, Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
         self.cover.setStyleSheet("border: none;")
+        self.cover_changed.emit(pixmap)  # pixmap d'origine : nette en grand
         return True
 
 
 # ======================================================================
-# PLAYLIST
+# PLAYLIST (page Library)
 # ======================================================================
 
 class PlaylistPanel(QFrame):
@@ -594,9 +687,7 @@ class PlaylistPanel(QFrame):
         layout.setContentsMargins(16, 14, 16, 14)
 
         header = QHBoxLayout()
-        title = QLabel("Playlist")
-        title.setObjectName("cardTitle")
-        header.addWidget(title)
+        header.addWidget(make_label("Playlist", "cardTitle"))
         header.addStretch()
 
         # deux modes : playlist par défaut (tout un dossier) ou personnalisée (drag & drop)
@@ -614,7 +705,6 @@ class PlaylistPanel(QFrame):
         self.clear_button = QPushButton("Clear")
         header.addWidget(self.clear_button)
 
-
         self.open_button = QPushButton("Open playlist")
         header.addWidget(self.open_button)
 
@@ -625,38 +715,217 @@ class PlaylistPanel(QFrame):
 
         self.tracks = DropPlaylistWidget()
         self.tracks.setAcceptDrops(True)
-        self.tracks.setDragDropMode(
-            QAbstractItemView.DragDropMode.DropOnly
-        )
+        self.tracks.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
         self.tracks.addItem("Drop tracks here")
         layout.addWidget(self.tracks)
 
     def get_tracks(self):
         """Retourne la liste des morceaux présents dans la playlist."""
         musiques = []
-
         for index in range(self.tracks.count()):
-            item = self.tracks.item(index)
-            musique = item.data(Qt.ItemDataRole.UserRole)
-
+            musique = self.tracks.item(index).data(Qt.ItemDataRole.UserRole)
             if musique is not None:
                 musiques.append(musique)
-
         return musiques
-
 
     def set_tracks(self, musiques):
         """Affiche les morceaux reçus dans la liste de lecture."""
-
         self.tracks.clear()
-
         for musique in musiques:
             item = QListWidgetItem(musique["title"])
             item.setData(Qt.ItemDataRole.UserRole, musique)
             self.tracks.addItem(item)
-
         if not musiques:
             self.tracks.addItem("Drop tracks here")
+
+
+# ======================================================================
+# PAGE PLAYLISTS : playlists enregistrées dans le dossier ouvert
+# ======================================================================
+
+class PlaylistsPage(QFrame):
+    """Liste des playlists (.xspf) enregistrées dans le dossier ouvert.
+
+    Signal :
+        playlist_activated(str) : double-clic sur une playlist (chemin du .xspf).
+    """
+
+    playlist_activated = pyqtSignal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(10)
+
+        layout.addWidget(make_label("Saved playlists", "bigTitle"))
+        self.subtitle = make_label("Open a folder to see its playlists", "muted")
+        layout.addWidget(self.subtitle)
+
+        self.list = QListWidget()
+        self.list.setObjectName("playlists")
+        self.list.itemDoubleClicked.connect(self._on_double_click)
+        layout.addWidget(self.list, stretch=1)
+        layout.addWidget(make_label("Double-click a playlist to open and play it.", "small"))
+
+    # ---------- Méthodes d'affichage (appelées par le controller) ----------
+
+    def set_folder(self, dossier):
+        """Indique le dossier dans lequel les playlists sont cherchées."""
+        self.subtitle.setText(f"In {dossier}")
+
+    def _on_double_click(self, item):
+        chemin = item.data(Qt.ItemDataRole.UserRole)
+        if chemin:  # le message "No playlist..." n'a pas de chemin
+            self.playlist_activated.emit(chemin)
+
+    def set_playlists(self, chemins):
+        """Affiche le nom de chaque playlist trouvée (chemin rangé dans l'élément)."""
+        self.list.clear()
+        for chemin in chemins:
+            item = QListWidgetItem(Path(chemin).stem)
+            item.setData(Qt.ItemDataRole.UserRole, chemin)
+            self.list.addItem(item)
+        if not chemins:
+            self.list.addItem("No playlist in this folder yet. Save one from the Library page.")
+
+
+# ======================================================================
+# PAGE ALBUM INFO : grande pochette, pistes et paroles
+# ======================================================================
+
+ALBUM_COVER_SIZE = 300
+
+
+class AlbumPage(QFrame):
+    """Infos complètes de l'album du morceau sélectionné.
+
+    Remplie automatiquement à partir du panneau de détails (voir MainWindow).
+    Signal :
+        load_requested : bouton "Load album info".
+    """
+
+    load_requested = pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("card")
+        self.track_title = ""
+        self.album = None
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(28)
+
+        # Colonne de gauche : pochette et identité de l'album
+        left = QVBoxLayout()
+        left.setSpacing(8)
+        self.cover = QLabel("No cover")
+        self.cover.setObjectName("cover")
+        self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cover.setFixedSize(ALBUM_COVER_SIZE, ALBUM_COVER_SIZE)
+        left.addWidget(self.cover)
+        left.addSpacing(6)
+        self.kicker = make_label("SELECTED TRACK", "section")
+        left.addWidget(self.kicker)
+        self.title = make_label("No track selected", "bigTitle", wrap=True)
+        left.addWidget(self.title)
+        self.subtitle = make_label("", "muted", wrap=True)
+        left.addWidget(self.subtitle)
+        self.meta = make_label("", "accent", wrap=True)
+        left.addWidget(self.meta)
+        left.addStretch()
+        self.load_button = QPushButton("Load album info and lyrics")
+        self.load_button.setObjectName("primary")
+        self.load_button.setEnabled(False)
+        self.load_button.clicked.connect(self.load_requested.emit)
+        left.addWidget(self.load_button)
+        holder = QWidget()
+        holder.setLayout(left)
+        holder.setFixedWidth(ALBUM_COVER_SIZE)
+        layout.addWidget(holder)
+
+        # Colonne de droite : message, ou pistes + paroles
+        self.stack = QStackedWidget()
+        self.message = make_label('Select a track, then click "Album info".', "empty", wrap=True)
+        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.stack.addWidget(self.message)
+
+        content = QWidget()
+        right = QVBoxLayout(content)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(8)
+        right.addWidget(make_label("TRACKS", "section"))
+        self.tracks = QListWidget()
+        self.tracks.currentRowChanged.connect(self._show_lyrics)
+        right.addWidget(self.tracks, stretch=2)
+        right.addSpacing(6)
+        self.lyrics_title = make_label("LYRICS", "section")
+        right.addWidget(self.lyrics_title)
+        self.lyrics = QTextEdit()
+        self.lyrics.setObjectName("lyrics")
+        self.lyrics.setReadOnly(True)
+        right.addWidget(self.lyrics, stretch=3)
+        self.stack.addWidget(content)
+        layout.addWidget(self.stack, stretch=1)
+
+    # ---------- Recopie du panneau de détails ----------
+
+    def set_cover(self, pixmap):
+        if pixmap.isNull():
+            self.cover.clear()
+            self.cover.setText("No cover")
+            self.cover.setStyleSheet("")
+            return
+        self.cover.setPixmap(pixmap.scaled(
+            ALBUM_COVER_SIZE, ALBUM_COVER_SIZE, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation))
+        self.cover.setStyleSheet("border: none;")
+
+    def set_track_info(self, title, subtitle):
+        """Nouveau morceau sélectionné : on repart de ses propres infos."""
+        self.track_title = title
+        self.album = None
+        self.kicker.setText("SELECTED TRACK")
+        self.title.setText(title)
+        self.subtitle.setText(subtitle)
+        self.meta.setText("")
+
+    def show_message(self, text):
+        self.message.setText(text)
+        self.stack.setCurrentWidget(self.message)
+
+    def show_album(self, infos):
+        """Affiche l'album : en-tête, pistes, et les paroles de la piste choisie."""
+        self.album = infos
+        self.kicker.setText("ALBUM")
+        self.title.setText(infos["title"])
+        self.subtitle.setText(infos["artist"])
+        meta = [str(infos["date"])] if infos.get("date") else []
+        if infos.get("genres"):
+            meta.append(", ".join(infos["genres"]))
+        self.meta.setText(" · ".join(meta))
+
+        self.tracks.clear()
+        courant = 0
+        for index, piste in enumerate(infos["tracks"]):
+            self.tracks.addItem(f"{piste['number']}.  {piste['title']}   "
+                                f"{format_duration(piste['duration'])}")
+            if piste["title"].strip().lower() == self.track_title.strip().lower():
+                courant = index
+        self.stack.setCurrentIndex(1)
+        if infos["tracks"]:
+            self.tracks.setCurrentRow(courant)  # paroles du morceau sélectionné en premier
+
+    def _show_lyrics(self, row):
+        if self.album is None or row < 0:
+            return
+        piste = self.album["tracks"][row]
+        self.lyrics_title.setText(f"LYRICS · {piste['title'].upper()}")
+        self.lyrics.setPlainText(piste.get("lyrics") or "Lyrics not available for this track.")
+
+
 # ======================================================================
 # BARRE DE LECTURE
 # ======================================================================
@@ -681,20 +950,16 @@ class PlayerBar(QFrame):
         self.progress_slider.setRange(0, 100)
         self.progress_slider.setValue(0)
         self.progress_slider.setTracking(False)
-
         self.progress_slider.sliderReleased.connect(
-            lambda: self.seek_requested.emit(self.progress_slider.value())
-        )
-
+            lambda: self.seek_requested.emit(self.progress_slider.value()))
         layout.addWidget(self.progress_slider)
 
-        # Ligne du bas : temps à gauche, contrôles au centre, vide à droite.
+        # Ligne du bas : temps à gauche, contrôles au centre, morceau en cours à droite.
         # Les deux côtés ont le même poids (stretch=1), donc le centre reste centré.
         controls = QHBoxLayout()
         controls.setSpacing(0)
 
-        self.time_label = QLabel("0:00 / 0:00")
-        self.time_label.setObjectName("muted")
+        self.time_label = make_label("0:00 / 0:00", "muted")
         controls.addWidget(self.time_label, stretch=1)
 
         buttons = QHBoxLayout()
@@ -705,8 +970,6 @@ class PlayerBar(QFrame):
         # Bouton lecture/pause : cochable, l'icône change selon l'état
         self.play_button = QPushButton()
         play = self.play_button
-        play.setIconSize(QSize(18, 18))
-        play.toggled.connect(self.play_toggled.emit)
         play.setObjectName("play")
         play.setCheckable(True)
         icon = QIcon()
@@ -714,21 +977,37 @@ class PlayerBar(QFrame):
         icon.addPixmap(make_icon("pause", "#1A1418"), QIcon.Mode.Normal, QIcon.State.On)
         play.setIcon(icon)
         play.setIconSize(QSize(18, 18))
+        play.toggled.connect(self.play_toggled.emit)
         buttons.addWidget(play)
 
         self.stop_button = icon_button("stop")
         buttons.addWidget(self.stop_button)
-
         self.next_button = icon_button("next")
         buttons.addWidget(self.next_button)
         controls.addLayout(buttons)
 
-        controls.addStretch(1)
+        self.now_playing = make_label("", "muted")
+        self.now_playing.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        controls.addWidget(self.now_playing, stretch=1)
         layout.addLayout(controls)
 
     def set_track_duration(self, duration):
         """Affiche la durée totale du morceau."""
         self.time_label.setText(f"0:00 / {format_duration(duration)}")
+
+    def set_now_playing(self, title, subtitle):
+        """Rappelle à droite le morceau chargé dans le lecteur."""
+        if not subtitle:  # aucun morceau sélectionné
+            self.now_playing.setText("")
+            return
+        texte = f"{title}  ·  {subtitle.split(' - ')[0]}"
+        metrics = QFontMetrics(self.now_playing.font())
+        self.now_playing.setText(metrics.elidedText(texte, Qt.TextElideMode.ElideRight, 260))
+
+
+# ======================================================================
+# FENETRE D'EDITION DES TAGS
+# ======================================================================
 
 class TagEditDialog(QDialog):
     """Petite fenêtre avec un champ par tag. values() renvoie le texte des champs."""
@@ -739,8 +1018,10 @@ class TagEditDialog(QDialog):
     def __init__(self, parent, values):
         super().__init__(parent)
         self.setWindowTitle("Edit tags")
+        self.setMinimumWidth(380)
         self.fields = {}
         form = QFormLayout(self)
+        form.setSpacing(10)
         for tag, label in self.LABELS.items():
             field = QLineEdit(values.get(tag, ""))
             self.fields[tag] = field
@@ -754,17 +1035,26 @@ class TagEditDialog(QDialog):
     def values(self):
         return {tag: field.text().strip() for tag, field in self.fields.items()}
 
+
 # ======================================================================
 # FENETRE PRINCIPALE
 # ======================================================================
 
 class MainWindow(QMainWindow):
-    """Fenêtre principale : place les zones. Le controller les relie à la bibliothèque."""
+    """Fenêtre principale : barre latérale + 3 pages + lecteur toujours visible.
+
+    Pages (window.pages) : 0 = Library, 1 = Playlists, 2 = Album info.
+    Le controller relie les zones à la bibliothèque ; les liaisons ci-dessous ne
+    concernent que l'affichage (changer de page, recopier la pochette...).
+    """
+
+    LIBRARY, PLAYLISTS, ALBUM = 0, 1, 2
 
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Music Library")
         self.resize(1180, 740)
+        self.setMinimumSize(1080, 680)
 
         root = QWidget()
         root.setObjectName("root")
@@ -775,61 +1065,71 @@ class MainWindow(QMainWindow):
         self.details = DetailsPanel()
         self.playlist = PlaylistPanel()
         self.player = PlayerBar()
+        self.playlists_page = PlaylistsPage()
+        self.album_page = AlbumPage()
+
+        # Page 0 : Library (tableau + playlist à gauche, détails à droite)
+        library_page = QWidget()
+        top = QHBoxLayout(library_page)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(14)
+        center = QVBoxLayout()
+        center.setSpacing(14)
+        center.addWidget(self.table, stretch=1)
+        center.addWidget(self.playlist)
+        top.addLayout(center, stretch=1)
+        top.addWidget(self.details)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(library_page)
+        self.pages.addWidget(self.playlists_page)
+        self.pages.addWidget(self.album_page)
 
         outer = QHBoxLayout(root)
         outer.setContentsMargins(16, 16, 16, 16)
         outer.setSpacing(14)
         outer.addWidget(self.sidebar)
-
-        center = QVBoxLayout()
-        center.setSpacing(14)
-        center.addWidget(self.table, stretch=1)
-        center.addWidget(self.playlist)
-
-        top = QHBoxLayout()
-        top.setSpacing(14)
-        top.addLayout(center, stretch=1)
-        top.addWidget(self.details)
-
         right = QVBoxLayout()
         right.setSpacing(14)
-        right.addLayout(top, stretch=1)
+        right.addWidget(self.pages, stretch=1)
         right.addWidget(self.player)
         outer.addLayout(right, stretch=1)
+
+        # --- Liaisons purement visuelles ---
+        self.sidebar.page_requested.connect(self.pages.setCurrentIndex)
+        self.details.album_info_requested.connect(lambda: self.go_to(self.ALBUM))
+        self.album_page.load_requested.connect(self.details.album_info_requested.emit)
+        self.details.cover_changed.connect(self.album_page.set_cover)
+        self.details.info_changed.connect(self.album_page.set_track_info)
+        self.details.info_changed.connect(self.player.set_now_playing)
+        self.details.album_loaded.connect(self.album_page.show_album)
+        self.details.message_changed.connect(self.album_page.show_message)
+        self.details.album_enabled_changed.connect(self.album_page.load_button.setEnabled)
+        self.table.track_selected.connect(lambda track: self.details.show_location(track["path"]))
+        self.playlists_page.playlist_activated.connect(lambda _path: self.go_to(self.LIBRARY))
 
         # Pas de rectangle pointillé de focus quand on clique sur un bouton
         for button in self.findChildren(QPushButton):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def go_to(self, index):
+        """Affiche une page et coche le bouton correspondant de la barre latérale."""
+        self.pages.setCurrentIndex(index)
+        self.sidebar.set_page(index)
 
     def ask_folder(self):
         """Ouvre la fenêtre de choix de dossier. Retourne le chemin, ou "" si annulé."""
         return QFileDialog.getExistingDirectory(self, "Choose a music folder")
 
     def ask_save_playlist(self, nom="Playlist.xspf"):
-        """Demande à l'utilisateur où enregistrer la playlist (nom proposé : nom)."""
-        chemin, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save playlist",
-            nom,
-            "XSPF playlist (*.xspf)"
-        )
-
+        """Demande à l'utilisateur où enregistrer la playlist (nom ou chemin proposé : nom)."""
+        chemin, _ = QFileDialog.getSaveFileName(self, "Save playlist", nom, "XSPF playlist (*.xspf)")
         return chemin
 
-
-    def ask_open_playlist(self):
+    def ask_open_playlist(self, dossier=""):
         """Demande à l'utilisateur de choisir une playlist XSPF."""
-
-        chemin, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open playlist",
-            "",
-            "XSPF playlist (*.xspf)"
-        )
-
+        chemin, _ = QFileDialog.getOpenFileName(self, "Open playlist", dossier, "XSPF playlist (*.xspf)")
         return chemin
-
-
 
     def show_message(self, titre, message):
         """Affiche un message d'information."""
@@ -841,6 +1141,34 @@ class MainWindow(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             return dialog.values()
         return None
+
+
+# ======================================================================
+# LANCEMENT
+# ======================================================================
+
+def _sample_data(window):
+    """Remplit la fenêtre avec des données d'exemple (mode --design)."""
+    tracks = [
+        {"path": "/music/Coldplay/Parachutes/05 Yellow.mp3", "title": "Yellow", "artist": "Coldplay",
+         "album": "Parachutes", "duration": 269, "format": "MP3"},
+        {"path": "/music/Coldplay/Parachutes/01 Don't Panic.flac", "title": "Don't Panic", "artist": "Coldplay",
+         "album": "Parachutes", "duration": 137, "format": "FLAC"},
+        {"path": "/music/The Weeknd/After Hours/11 Save Your Tears.mp3", "title": "Save Your Tears",
+         "artist": "The Weeknd", "album": "After Hours", "duration": 215, "format": "MP3"},
+    ]
+    window.table.set_tracks(tracks)
+    window.playlist.set_tracks(tracks[:2])
+    window.details.set_album_button_enabled(True)
+    window.details.show_album({
+        "title": "Parachutes", "artist": "Coldplay", "date": "2000-07-10", "genres": ["Alternative"],
+        "tracks": [
+            {"number": 1, "title": "Don't Panic", "duration": 137, "lyrics": "Lyrics would appear here."},
+            {"number": 5, "title": "Yellow", "duration": 269, "lyrics": None},
+        ],
+    })
+    window.playlists_page.set_folder("/music")
+    window.playlists_page.set_playlists(["/music/default_playlist.xspf", "/music/road_trip.xspf"])
 
 
 def create_window(with_logic=True):
@@ -858,14 +1186,7 @@ def create_window(with_logic=True):
         from controller import Controller
         controller = Controller(window)  # garder la référence
     else:
-        # Aperçu du design seul : données d'exemple
-        window.table.set_tracks([
-            {"title": "Title one", "artist": "Artist A", "album": "Album X", "duration": 221, "format": "MP3"},
-            {"title": "Title two", "artist": "Artist A", "album": "Album X", "duration": 206, "format": "FLAC"},
-            {"title": "Title three", "artist": "Artist B", "album": "Album Y", "duration": 242, "format": "MP3"},
-        ])
-        window.details.show_track_info("Title one", "Artist A - Album X")
-        window.details.set_text("Lyrics and album info will appear here.")
+        _sample_data(window)
     return app, window, controller
 
 

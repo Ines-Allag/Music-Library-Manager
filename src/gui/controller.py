@@ -25,6 +25,11 @@ from library.playlist_player import LecteurPlaylist
 TEMP_COVER = Path(tempfile.gettempdir()) / "music_library_cover_download.jpg"
 
 
+def chercher_playlists(dossier):
+    """Retourne les chemins des playlists .xspf du dossier et de ses sous-dossiers."""
+    return sorted(str(fichier) for fichier in Path(dossier).rglob("*.xspf"))
+
+
 class Worker(QObject):
     """Lance une fonction dans un thread et renvoie le résultat par un signal.
 
@@ -77,6 +82,7 @@ class Controller:
         self.playlist_active = False
         self.playlist_mode = "default"   # "default" : tout le dossier ; "custom" : drag & drop
         self.library_tracks = []         # morceaux du dossier ouvert
+        self.dossier = None              # dossier ouvert (on y cherche les playlists)
         self.custom_tracks = []          # playlist personnalisée gardée de côté
 
         self.position_depart = 0
@@ -107,6 +113,7 @@ class Controller:
         window.player.seek_requested.connect(self.seek_playback)
         window.player.prev_button.clicked.connect(self.previous_track)
         window.player.next_button.clicked.connect(self.next_track)
+        window.playlists_page.playlist_activated.connect(self.play_playlist_file)
 
     # ---------- Exploration d'un dossier ----------
 
@@ -161,6 +168,7 @@ class Controller:
             f"{self.track['artist']} - {self.track['album']}"
         )
 
+        self.details.show_location(self.track["path"])
         self.details.set_album_button_enabled(True)
         self._load_local_cover()
 
@@ -203,7 +211,7 @@ class Controller:
             self.window.player.play_button.setChecked(False)
             self.details.show_error(str(erreur))
 
-    
+
     def update_progress(self):
         """Met à jour la barre et détecte la fin du morceau."""
 
@@ -255,6 +263,8 @@ class Controller:
 
     def scan_folder(self, dossier):
         """Explore le dossier et ses sous-dossiers sans bloquer la fenêtre."""
+        self.dossier = dossier
+        self.window.playlists_page.set_folder(dossier)
         self.table.set_message("Scanning...")
         worker = Worker(Scanner(dossier).scan)
         worker.done.connect(self.on_library_loaded)
@@ -272,6 +282,35 @@ class Controller:
         self.table.set_tracks(musiques)
         if self.playlist_mode == "default":
             self.load_playlist(musiques)
+        self.refresh_playlists()
+
+    # ---------- Page Playlists ----------
+
+    def refresh_playlists(self):
+        """Met à jour la liste des playlists enregistrées dans le dossier ouvert."""
+        if self.dossier:
+            self.window.playlists_page.set_playlists(chercher_playlists(self.dossier))
+
+    def play_playlist_file(self, chemin):
+        """Double-clic sur la page Playlists : ouvre la playlist et la joue."""
+        if self.open_playlist_file(chemin):
+            self.play_current_track()
+
+    def play_current_track(self):
+        """Lance le morceau courant depuis le début et met le bouton lecture à jour."""
+        if self.track is None:
+            return
+        try:
+            self.audio.jouer(self.track["path"])
+        except Exception as erreur:
+            self.details.show_error(str(erreur))
+            return
+        self.position_depart = 0
+        self.window.player.progress_slider.setValue(0)
+        self.window.player.play_button.blockSignals(True)
+        self.window.player.play_button.setChecked(True)
+        self.window.player.play_button.blockSignals(False)
+        self.timer.start()
 
     def load_playlist(self, musiques):
         """Remplace le contenu de la playlist (affichage et lecteur)."""
@@ -395,7 +434,6 @@ class Controller:
                 valeur = ""
             actuels[tag] = valeur
         nouveaux = self.window.ask_tags(actuels)
-        print("Valeurs saisies :", nouveaux)
         if nouveaux is None:
             return
         changes = {}
@@ -434,6 +472,8 @@ class Controller:
 
         # Demander où enregistrer le fichier
         nom = "default_playlist.xspf" if self.playlist_mode == "default" else "Playlist.xspf"
+        if self.dossier:  # proposé dans le dossier ouvert : la page Playlists le retrouvera
+            nom = str(Path(self.dossier) / nom)
         chemin = self.window.ask_save_playlist(nom)
 
         if not chemin:
@@ -455,27 +495,32 @@ class Controller:
                 "Success",
                 "Playlist saved successfully!"
             )
+            self.refresh_playlists()
 
         except Exception as erreur:
             self.details.show_error(str(erreur))
 
 
     def open_playlist(self):
-        """Ouvre une playlist XSPF et affiche ses morceaux."""
+        """Bouton "Open playlist" : choisit un fichier XSPF puis l'affiche."""
+        chemin = self.window.ask_open_playlist(self.dossier or "")
+        if chemin:
+            self.open_playlist_file(chemin)
 
-        chemin = self.window.ask_open_playlist()
-
-        if not chemin:
-            return
-
+    def open_playlist_file(self, chemin):
+        """Charge une playlist XSPF dans le panneau Playlist. Retourne True si réussi."""
         try:
             chemins = lirePlaylist(chemin)
 
             musiques = []
 
             for musique in chemins:
-                metadata = read_metadata(musique["path"])
-                musiques.append(metadata)
+                try:
+                    musiques.append(read_metadata(musique["path"]))
+                except (FileNotFoundError, ValueError, OSError):
+                    continue  # morceau déplacé ou supprimé : on garde les autres
+            if not musiques:
+                raise ValueError("None of the tracks of this playlist can be found.")
 
             self.playlist_mode = "custom"
             self.window.playlist.mode_custom.setChecked(True)
@@ -490,10 +535,14 @@ class Controller:
                     self.track["title"],
                     f"{self.track['artist']} - {self.track['album']}"
                 )
+                self.details.show_location(self.track["path"])
+                self.details.set_album_button_enabled(True)
                 self._load_local_cover()
+            return bool(musiques)
 
         except Exception as erreur:
             self.details.show_error(str(erreur))
+            return False
     
     def stop_playback(self):
         """Arrête complètement la lecture du morceau."""
